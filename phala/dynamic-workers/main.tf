@@ -93,7 +93,9 @@ resource "phala_app" "worker" {
   kms                 = "phala"
   listed              = false
   storage_fs          = "zfs"
-  pre_launch_script   = null
+  # Phala inserts its default script when the field is omitted. Broker-backed
+  # admission requires a measured launch without unreviewed scripts.
+  pre_launch_script   = var.key_service == null ? null : ""
   public_logs         = var.public_logs
   public_sysinfo      = var.public_sysinfo
   public_tcbinfo      = var.public_tcbinfo
