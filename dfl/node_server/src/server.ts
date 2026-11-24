@@ -451,9 +451,11 @@ function teeInferenceEnabled() {
 }
 
 function currentSelloReceiptKey() {
-    if (!teeInferenceEnabled()) return ZERO_BYTES32;
+    const usesOnchainKeyAdmission = process.env.PARTICIPANT_KEY_PROVIDER === "broker"
+        && process.env.KEY_SERVICE_PROTOCOL !== "online-v1";
+    if (!teeInferenceEnabled() && !usesOnchainKeyAdmission) return ZERO_BYTES32;
     if (!Buffer.isBuffer(activeSelloReceiptPublicKey) || activeSelloReceiptPublicKey.length !== 32) {
-        throw new Error("TEE inference is enabled but its app-bound Sello receipt key is unavailable.");
+        throw new Error("The required app-bound Sello key is unavailable.");
     }
     return `0x${activeSelloReceiptPublicKey.toString("hex")}`;
 }

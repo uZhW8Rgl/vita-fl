@@ -22,6 +22,7 @@ COPY control_api ./control_api
 COPY observability /opt/master-thesis-observability
 COPY phala/bin/terraform /usr/local/bin/terraform
 COPY phala/dynamic-workers ./phala/dynamic-workers
+COPY smart_contracts/data/platform-prelaunch/v0.0.21.json ./smart_contracts/data/platform-prelaunch/
 COPY control_api/terraform.rc /etc/terraform.rc
 
 RUN chmod 0755 /usr/local/bin/terraform

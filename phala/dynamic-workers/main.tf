@@ -93,9 +93,9 @@ resource "phala_app" "worker" {
   kms                 = "phala"
   listed              = false
   storage_fs          = "zfs"
-  # Phala inserts its default script when the field is omitted. Broker-backed
-  # admission requires a measured launch without unreviewed scripts.
-  pre_launch_script   = var.key_service == null ? null : ""
+  # Use the exact script already approved by AppComposePolicy. Phala otherwise
+  # inserts its current default or returns null for an explicitly empty script.
+  pre_launch_script   = var.key_service == null ? null : jsondecode(file("${path.module}/../../smart_contracts/data/platform-prelaunch/v0.0.21.json")).pre_launch_script
   public_logs         = var.public_logs
   public_sysinfo      = var.public_sysinfo
   public_tcbinfo      = var.public_tcbinfo

@@ -43,7 +43,9 @@ test('one on-chain appraisal admits random identities, then restores their seale
     const manifest=JSON.stringify({manifest_version:2,runner:'docker-compose',docker_compose_file:'services:\n  dfl-worker:\n    image: example/worker@sha256:'+'11'.repeat(32)+'\n'});
     const composeHash=crypto.createHash('sha256').update(manifest).digest('hex');
     await registry.methods.setExpectedWorkerImageDigest('0x'+'11'.repeat(32)).send({from:admin,gas:'300000'});
-    await registry.methods.setWorkerPolicyHashAllowed(await registry.methods.workerPolicyHash('0x'+Buffer.from(manifest).toString('hex')).call(),true).send({from:admin,gas:'300000'});
+    const workerPolicy=await registry.methods.workerPolicyHash('0x'+Buffer.from(manifest).toString('hex')).call();
+    await registry.methods.setWorkerPolicyHashAllowed(workerPolicy,true).send({from:admin,gas:'300000'});
+    await registry.methods.setBootstrapWorkerPolicyHash(workerPolicy).send({from:admin,gas:'300000'});
     assert.equal((await contract.methods.grants(account.address,appId).call()).composeHash,'0x'+'00'.repeat(32),'No participant is pre-authorised');
     const settings={rpcUrl,registry:registry.options.address.toLowerCase(),policy:contract.options.address.toLowerCase(),serviceId,chainId:'31337',
         codeHash:web3.utils.keccak256(await web3.eth.getCode(contract.options.address))};

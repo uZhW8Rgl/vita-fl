@@ -30,6 +30,7 @@ contract AttestedKeyAdmissionTest is Test {
         appCompose=bytes('{"manifest_version":2,"runner":"docker-compose","docker_compose_file":"services:\\n  dfl-worker:\\n    image: example/worker@sha256:1111111111111111111111111111111111111111111111111111111111111111\\n"}');
         registry.setExpectedWorkerImageDigest(bytes32(uint256(0x1111111111111111111111111111111111111111111111111111111111111111)));
         registry.setWorkerPolicyHashAllowed(registry.workerPolicyHash(appCompose),true);
+        registry.setBootstrapWorkerPolicyHash(registry.workerPolicyHash(appCompose));
         admission=new AttestedKeyAdmission(address(registry),keccak256("service"));
         registry.setKeyAdmissionPolicy(address(admission));
         identity=AttestedKeyAdmission.Identity(address(789),new bytes(400),keccak256("sello"),keccak256("air"));
@@ -53,11 +54,47 @@ contract AttestedKeyAdmissionTest is Test {
         assertTrue(admission.releaseAuthorised(req,identity));
         // Disable the verifier after admission: registration must consume the proof, not verify again.
         vm.mockCallRevert(address(verifier),abi.encodeWithSelector(verifier.verifyAndAttestOnChainWithRtmr3EventLog.selector),"second appraisal forbidden");
-        bytes32 digest=registry.enrollmentDigest(participant,identity.actionKey,identity.selloKey,appCompose);
+        register(identity.selloKey);
+        assertTrue(registry.isAuthorized(participant));assertEq(registry.actionKeyForParticipant(participant),identity.actionKey);
+    }
+    function register(bytes32 selloKey) internal {
+        bytes32 digest=registry.enrollmentDigest(participant,identity.actionKey,selloKey,appCompose);
         (uint8 v,bytes32 r,bytes32 s)=vm.sign(participantKey,digest);
         vm.prank(identity.actionKey);
-        registry.registerDeviceWithKeyAdmission(appId,appCompose,participant,identity.actionKey,"https://worker.example","",identity.rsaPublicKey,identity.selloKey,abi.encodePacked(r,s,v));
-        assertTrue(registry.isAuthorized(participant));assertEq(registry.actionKeyForParticipant(participant),identity.actionKey);
+        registry.registerDeviceWithKeyAdmission(appId,appCompose,participant,identity.actionKey,"https://worker.example","",identity.rsaPublicKey,selloKey,abi.encodePacked(r,s,v));
+    }
+    function testTrainingIdentityKeepsItsSelloKeyWithoutBecomingBootstrap() public {
+        bytes memory inferenceCompose=bytes('{"manifest_version":2,"runner":"docker-compose","docker_compose_file":"services:\\n  dfl-worker:\\n    image: example/worker@sha256:1111111111111111111111111111111111111111111111111111111111111111\\n    environment:\\n      TEE_INFERENCE_ENABLED: \\"1\\"\\n"}');
+        bytes32 inferencePolicy=registry.workerPolicyHash(inferenceCompose);
+        registry.setWorkerPolicyHashAllowed(inferencePolicy,true);
+        registry.setBootstrapWorkerPolicyHash(inferencePolicy);
+        address trainingWorker=participant;
+        admit(request(false,1));
+        register(identity.selloKey);
+        assertEq(registry.selloReceiptKeys(trainingWorker),identity.selloKey);
+        assertEq(registry.bootstrapParticipant(),address(0));
+        vm.expectRevert("only bootstrap workload can snapshot");
+        vm.prank(identity.actionKey);
+        registry.snapshotRunRoster();
+
+        appCompose=inferenceCompose;
+        participantKey=987;participant=vm.addr(participantKey);appId=address(655);
+        identity.actionKey=address(999);
+        admit(request(false,2));
+        register(identity.selloKey);
+        assertEq(registry.bootstrapParticipant(),participant);
+        vm.prank(identity.actionKey);
+        registry.snapshotRunRoster();
+        assertEq(registry.getRunRoster()[0],participant);
+        assertEq(registry.getRunRoster()[1],trainingWorker);
+    }
+    function testRegistryRejectsMissingAdmittedSelloKey() public {
+        admit(request(false,1));
+        bytes32 digest=registry.enrollmentDigest(participant,identity.actionKey,bytes32(0),appCompose);
+        (uint8 v,bytes32 r,bytes32 s)=vm.sign(participantKey,digest);
+        vm.expectRevert("identity not admitted");
+        vm.prank(identity.actionKey);
+        registry.registerDeviceWithKeyAdmission(appId,appCompose,participant,identity.actionKey,"","",identity.rsaPublicKey,bytes32(0),abi.encodePacked(r,s,v));
     }
     function testRestoreNeedsNoExistingActionPrivateKey() public {
         admit(request(false,1));AttestedKeyAdmission.Request memory req=request(true,2);admit(req);

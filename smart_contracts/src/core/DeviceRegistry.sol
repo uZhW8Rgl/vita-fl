@@ -71,6 +71,7 @@ contract DeviceRegistry {
     uint256 public number;
     bool public admissionPolicyLocked;
     address public bootstrapParticipant;
+    bytes32 public bootstrapWorkerPolicyHash;
     IKmsAppFactory public kmsAppFactory;
     bytes32 public expectedKeyProviderHash;
     mapping(address => address) public registeredAppIds;
@@ -83,6 +84,7 @@ contract DeviceRegistry {
     event DeviceDeregistered(address indexed device, uint256 registrationNonce);
     event ExpectedWorkerImageDigestUpdated(bytes32 expectedWorkerImageDigest);
     event WorkerPolicyHashPermissionUpdated(bytes32 indexed workerPolicyHash, bool allowed);
+    event BootstrapWorkerPolicyConfigured(bytes32 indexed workerPolicyHash);
     event DeviceWorkerPolicyRegistered(address indexed device, bytes32 indexed workerPolicyHash);
     event DeviceActionKeyRegistered(address indexed device, address indexed actionKey);
     event DeviceSelloReceiptKeyRegistered(address indexed device, bytes32 indexed selloReceiptKey);
@@ -123,6 +125,7 @@ contract DeviceRegistry {
         require(address(keyAdmissionPolicy) != address(0), "key admission not configured");
         (bytes32 composeHash, bytes32 imageDigest, bytes32 policyHash) = _workloadIdentity(canonicalAppCompose);
         _requireRegistrationPreparation(participant, rsaPublicKey, imageDigest, policyHash, selloKey);
+        require(bootstrapWorkerPolicyHash != bytes32(0), "bootstrap policy not configured");
         require(keyAdmissionPolicy.isIdentityAdmitted(participant, appId, composeHash, actionKey, rsaPublicKey, selloKey),
             "identity not admitted");
         uint256 nonce = registrationNonces[participant];
@@ -137,7 +140,7 @@ contract DeviceRegistry {
         selloReceiptKeys[participant] = selloKey;
         actionKeyForParticipant[participant] = actionKey;
         participantForActionKey[actionKey] = participant;
-        _registerVerifiedDevice(participant, publicIp, brokerIp, rsaPublicKey);
+        _registerVerifiedDevice(participant, publicIp, brokerIp, rsaPublicKey, policyHash == bootstrapWorkerPolicyHash);
         emit DeviceRegistered(participant, nonce, composeHash);
         emit DeviceWorkerPolicyRegistered(participant, policyHash);
         emit DeviceActionKeyRegistered(participant, actionKey);
@@ -164,6 +167,14 @@ contract DeviceRegistry {
         if (allowed) allowedWorkerPolicyHashCount++;
         else allowedWorkerPolicyHashCount--;
         emit WorkerPolicyHashPermissionUpdated(policyHash, allowed);
+    }
+
+    /// @notice Select the approved inference workload policy before admitting workers.
+    function setBootstrapWorkerPolicyHash(bytes32 policyHash) external onlyOwner {
+        require(!admissionPolicyLocked, "run admission policy is immutable");
+        require(allowedWorkerPolicyHashes[policyHash], "bootstrap policy not allowed");
+        bootstrapWorkerPolicyHash = policyHash;
+        emit BootstrapWorkerPolicyConfigured(policyHash);
     }
 
     /// @notice Fix platform-wide policy, never individual participant addresses.
@@ -421,7 +432,10 @@ contract DeviceRegistry {
         selloReceiptKeys[_address] = selloReceiptKey;
         actionKeyForParticipant[_address] = actionKey;
         participantForActionKey[actionKey] = _address;
-        _registerVerifiedDevice(_address, _public_ip, _msg_broker_ip, _public_key);
+        bool bootstrapEligible = bootstrapWorkerPolicyHash == bytes32(0)
+            ? selloReceiptKey != bytes32(0)
+            : policyHash == bootstrapWorkerPolicyHash && selloReceiptKey != bytes32(0);
+        _registerVerifiedDevice(_address, _public_ip, _msg_broker_ip, _public_key, bootstrapEligible);
         emit DeviceRegistered(_address, nonce, composeHash);
         emit DeviceWorkerPolicyRegistered(_address, policyHash);
         emit DeviceActionKeyRegistered(_address, actionKey);
@@ -610,12 +624,13 @@ contract DeviceRegistry {
         address _address,
         string memory _public_ip,
         string memory _msg_broker_ip,
-        bytes memory _public_key
+        bytes memory _public_key,
+        bool bootstrapEligible
     ) internal {
         addKnownDevice(_address);
         devices[_address] = Device(true, _public_ip, _msg_broker_ip, _public_key);
         admissionPolicyLocked = true;
-        if (bootstrapParticipant == address(0) && selloReceiptKeys[_address] != bytes32(0)) {
+        if (bootstrapParticipant == address(0) && bootstrapEligible) {
             bootstrapParticipant = _address;
         }
     }

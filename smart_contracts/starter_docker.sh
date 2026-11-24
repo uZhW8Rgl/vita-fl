@@ -1261,6 +1261,9 @@ fi
 if [ "${KEY_SERVICE_ENABLED:-0}" = "1" ]; then
     forge script script/DeployAttestedKeyAdmission.s.sol:DeployAttestedKeyAdmission \
         --rpc-url "$rpc_url" --broadcast
+    cast send --rpc-url "$rpc_url" --private-key "$ETH_WALLET_PRIVATE_KEY" \
+        "$DEVICE_REGISTRY_ADDRESS" "setBootstrapWorkerPolicyHash(bytes32)" \
+        "$INFERENCE_WORKER_POLICY_HASH" >/dev/null
 fi
 
 # Publish the deployment hand-off only after the contracts, DCAP verifier and
