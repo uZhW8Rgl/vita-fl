@@ -958,7 +958,7 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "unique"):
             server.publish_bootstrap_recipient_declaration([address, address.lower()])
 
-    async def test_phala_contract_initialization_restarts_anvil_prometheus_and_contracts(self) -> None:
+    async def test_phala_contract_initialization_restarts_the_configured_key_service_after_contracts(self) -> None:
         controller = Mock()
         controller.scale.return_value = {"deployed_worker_count": 0, "workers": []}
         admission_state = {
@@ -979,6 +979,7 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(server, "phala_runtime_mode", return_value=True),
+            patch.object(server, "worker_key_service_from_environment", return_value={}),
             patch.object(server, "phala_worker_controller", return_value=controller),
             patch.object(server, "reset_runtime_telemetry") as reset_telemetry,
             patch.object(server, "clear_evaluation_artifacts", new=AsyncMock(return_value=[])),
@@ -992,7 +993,7 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 server,
                 "restart_phala_container",
-                new=AsyncMock(side_effect=[{"service": "anvil"}, {"service": "prometheus"}]),
+                new=AsyncMock(side_effect=[{"service": "anvil"}, {"service": "prometheus"}, {"service": "key-service"}]),
             ) as restart_container,
             patch.object(
                 server,
@@ -1013,7 +1014,7 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation_order, ["stop", "start"])
         self.assertEqual(
             [call.args for call in restart_container.await_args_list],
-            [("anvil",), ("prometheus", "http://prometheus:9090/-/ready")],
+            [("anvil",), ("prometheus", "http://prometheus:9090/-/ready"), ("key-service", "http://key-service:8000/v2/config")],
         )
         wait_for_exit.assert_awaited_once_with(
             "contract-container-id",

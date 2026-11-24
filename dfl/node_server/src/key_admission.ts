@@ -28,18 +28,25 @@ export async function authenticatedService(env=process.env){
     const result=await keyServiceHttpRequest(origin+'/v3/attestation',{nonce},ca);
     const binding:ServiceBinding={serviceInstanceId:result.body?.serviceInstanceId,servicePublicKey:result.body?.servicePublicKey};
     const proof=verifyServiceResponse(result.body,{...binding,operation:'/v3/attestation',requestId:nonce},result.status);
-    const scope={chainId:'31337',registry:String(env.REGISTRY_ADDRESS||env.EXPECTED_DEVICE_REGISTRY_ADDRESS||'').toLowerCase(),
-        policy:String(env.KEY_SERVICE_POLICY||'').toLowerCase(),serviceId:env.KEY_SERVICE_ID};
+    const rpc=new Web3(env.RPC_URL);
+    const registry=String(env.REGISTRY_ADDRESS||env.EXPECTED_DEVICE_REGISTRY_ADDRESS||'').toLowerCase();
+    const policy=String(env.KEY_SERVICE_POLICY||'').toLowerCase();
+    if(await rpc.eth.getChainId()!==31337n)throw new Error('Anvil required');
+    const admission=new rpc.eth.Contract(KEY_ADMISSION_ABI,policy);
+    const serviceId=String(await admission.methods.serviceId().call()).slice(2).toLowerCase();
+    const admissionRegistry=String(await admission.methods.registry().call()).toLowerCase();
+    if(!/^[a-f0-9]{64}$/.test(serviceId)||admissionRegistry!==registry||(env.KEY_SERVICE_ID&&env.KEY_SERVICE_ID!==serviceId))
+        throw new Error('Configured service differs from the admission contract');
+    const scope={chainId:'31337',registry,policy,serviceId};
     validateServiceClaims(proof.claims,trust,nonce,scope);
     if(proof.claims.serviceInstanceId!==binding.serviceInstanceId||proof.claims.servicePublicKey!==binding.servicePublicKey)
         throw new Error('Attested service signer mismatch');
     await appraiseServiceEvidence(proof.claims,proof.evidence,trust);
-    const rpc=new Web3(env.RPC_URL);
-    if(await rpc.eth.getChainId()!==31337n||rpc.utils.keccak256(await rpc.eth.getCode(scope.policy))!==proof.claims.codeHash)
+    if(rpc.utils.keccak256(await rpc.eth.getCode(scope.policy))!==proof.claims.codeHash)
         throw new Error('Attested service contract code mismatch');
     verifiedServiceProof={nonce,envelope:result.body};
     const claims=proof.claims as ServiceClaims;
-    return {binding,async request(operation:string,payload:any){
+    return {binding,serviceId,async request(operation:string,payload:any){
         if(Math.floor(Date.now()/1000)>=claims.expiresAt)throw new Error('Service attestation expired; start a fresh admission');
         const requestId=crypto.randomBytes(32).toString('hex');
         const response=await keyServiceHttpRequest(origin+operation,{...binding,requestId,payload},ca);
@@ -81,7 +88,7 @@ export async function initialiseOnchainKeys(env=process.env, testClaims:{claimed
     const response=await service.request('/v3/challenge',{...context,recipientPublicKey:rawPublicKey(pair.publicKey),identity});
     const claims=response.claims as ReleaseClaims;canonicalClaims(claims);
     for(const k of ['participant','appId','composeHash','registry'] as const)if(claims[k]!==context[k])throw new Error('Admission context mismatch');
-    if(claims.policy!==String(env.KEY_SERVICE_POLICY).toLowerCase()||claims.serviceId!==env.KEY_SERVICE_ID||claims.recipientPublicKey!==rawPublicKey(pair.publicKey)||response.request.restoring!==restoring)throw new Error('Admission service mismatch');
+    if(claims.policy!==String(env.KEY_SERVICE_POLICY).toLowerCase()||claims.serviceId!==service.serviceId||claims.recipientPublicKey!==rawPublicKey(pair.publicKey)||response.request.restoring!==restoring)throw new Error('Admission service mismatch');
     if(identity&&JSON.stringify(identity)!==JSON.stringify(response.identity))throw new Error('Proposed public identity changed');
     const web3=new Web3(env.RPC_URL);
     if(await web3.eth.getChainId()!==31337n)throw new Error('Anvil required');

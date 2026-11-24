@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { snapshotRegisteredRunRoster, isRunParticipant } from "./bc_client.js";
+import { getAuthorizedDevices, snapshotRegisteredRunRoster, isRunParticipant } from "./bc_client.js";
 // code adapted from pinata docs https://docs.pinata.cloud/quickstart/node-js
 import 'dotenv/config';
 import path from 'path';

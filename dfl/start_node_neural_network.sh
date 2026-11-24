@@ -65,6 +65,11 @@ if [ -z "${PYTHON_BIN}" ]; then
   exit 1
 fi
 
+# The Node KMS appraiser invokes python3. A login shell can replace Docker's PATH,
+# so prefer the same Python installation that supplies the Worker dependencies.
+python_dir="$(cd -- "$(dirname -- "${PYTHON_BIN}")" && pwd)"
+export PATH="${python_dir}:${PATH}"
+
 if [ "${DOCKER:-}" != "phala" ]; then
   export TDX_QUOTE_PATH=${TDX_QUOTE_PATH:-/dfl/node_server/attestation/phala_tdx_quote}
   if [ ! -f "${TDX_QUOTE_PATH}" ] && [ -f "/dfl/node_server/attestation/phala_tdx_quote" ]; then

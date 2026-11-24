@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadOrCreateKmsBundle, sealKeyBundle, unsealKeyBundle } from "../dist/kms_keys.js";
 import { loadParticipantActionSigner } from "../dist/action_key.js";
 import { ed25519PublicKeyFromSeed } from "../dist/sello_key.js";
@@ -12,6 +14,18 @@ const context = {appId: `0x${"11".repeat(20)}`, composeHash: `0x${"22".repeat(32
     participant: `0x${"33".repeat(20)}`, registry: `0x${"44".repeat(20)}`, chainId: "8453"};
 const env = {DOCKER: "phala", PARTICIPANT_KEY_PROVIDER: "kms", ACCOUNT_ADDRESS: context.participant,
     REGISTRY_ADDRESS: context.registry, EXPECTED_CHAIN_ID: context.chainId};
+
+test("the broker CLI reaches its configuration checks without a module evaluation deadlock", () => {
+    const launcher = fileURLToPath(new URL("../dist/runtime_keys.js", import.meta.url));
+    const result = spawnSync(process.execPath, [launcher], {
+        env: { PARTICIPANT_KEY_PROVIDER: "broker", KEY_SERVICE_PROTOCOL: "onchain-v3" },
+        encoding: "utf8",
+        timeout: 5_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Explicit Anvil\/Phala broker profile required/);
+});
 
 test("KMS restart restores the same RSA, action and receipt identities", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "vita-kms-"));
