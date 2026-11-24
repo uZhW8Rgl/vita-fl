@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 
@@ -44,15 +45,6 @@ const dstackReferenceQuoteHex = readFileSync(
   ),
   "utf8",
 ).replace(/^0x/i, "").replace(/\s/g, "");
-const staticWorkerTemplate = readFileSync(
-  new URL("../../phala/dstack-compose.worker.phala.tftpl", import.meta.url),
-  "utf8",
-);
-const dynamicWorkerTemplate = readFileSync(
-  new URL("../../phala/dynamic-workers/worker-compose.tftpl", import.meta.url),
-  "utf8",
-);
-
 function shellFunction(name) {
   const start = script.indexOf(`${name}() {`);
   assert.notEqual(start, -1, `${name} must exist in starter_docker.sh`);
@@ -300,15 +292,19 @@ test("prod9 base-runtime policy quote is explicit, immutable, and separate from 
   assert.match(script, /TDX_REFERENCE_QUOTE_PATH must identify a dedicated policy artifact/);
 });
 
-test("static and dynamic worker templates cannot drift outside variable telemetry", () => {
-  const normalize = (template) => template
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#") && line.trim() !== "")
-    .map((line) => line.startsWith("      DFL_TELEMETRY_URL:")
-      ? "      DFL_TELEMETRY_URL: <variable>"
-      : line)
-    .join("\n");
-  assert.equal(normalize(staticWorkerTemplate), normalize(dynamicWorkerTemplate));
+test("static and dynamic workers render the same topology without KMS", () => {
+  const repo = new URL("../../", import.meta.url);
+  const result = spawnSync("python3", [
+    "-m", "unittest", "-v",
+    "phala.test_runtime_bootstrap.RuntimeBootstrapTests.test_static_and_dynamic_worker_security_topology_render_identically",
+  ], {
+    cwd: fileURLToPath(repo),
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /skipped/);
 });
 
 test("worker policy derivation rejects missing pre-provisioned input", () => {
