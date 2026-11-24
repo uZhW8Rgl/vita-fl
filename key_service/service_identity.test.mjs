@@ -2,10 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import {createRequire} from 'node:module';
 import {createServiceIdentity} from './service_identity.mjs';
 import {verifyServiceResponse,validateServiceClaims,serviceReportData} from '../dfl/node_server/dist/service_attestation.js';
 import {createAdmissionServer} from './chain_server.mjs';
 import {createMemoryWorkerRoots} from './worker_roots.mjs';
+import {rawPublicKey} from '../dfl/node_server/dist/attested_key_protocol.js';
+const {Web3}=createRequire(new URL('../dfl/node_server/package.json',import.meta.url))('web3');
 const policy={version:1,appId:'0x'+'11'.repeat(20),composeHash:'22'.repeat(32),serviceImage:'example/service@sha256:'+'33'.repeat(32),
     origin:'https://keys.example',platformMeasurements:[Object.fromEntries(['mrtd','rtmr0','rtmr1','rtmr2'].map(k=>[k,'44'.repeat(48)]))]};
 const scope={chainId:'31337',registry:'0x'+'55'.repeat(20),policy:'0x'+'66'.repeat(20),serviceId:'77'.repeat(32),codeHash:'0x'+'88'.repeat(32)};
@@ -56,4 +59,87 @@ test('HTTP admission refuses before using roots or chain when service self-appra
     const refusal=await reply.json();
     assert.throws(()=>verifyServiceResponse(refusal,{...binding,operation,requestId},reply.status),{statusCode:403});
     assert.equal(roots.size,0);assert.equal(calls,0);
+});
+
+test('overlapping valid releases wait for admission and consume each challenge once', {timeout: 6000}, async t => {
+    const web3 = new Web3();
+    const accounts = [web3.eth.accounts.create(), web3.eth.accounts.create()];
+    const identity = createServiceIdentity({
+        scope, policy, evidence: async () => ({quote: 'synthetic'}), appraise: async () => {},
+    });
+    const roots = createMemoryWorkerRoots(scope);
+    let firstAdmissionStarted;
+    const firstAdmission = new Promise(resolve => { firstAdmissionStarted = resolve; });
+    let continueFirst;
+    const holdFirst = new Promise(resolve => { continueFirst = resolve; });
+    const admissions = [];
+    let running = 0;
+    let peak = 0;
+    const backend = {
+        ...scope,
+        prepare: async claims => ({request: {restoring: false}, digest: '0x' + claims.challenge}),
+        async admit(item) {
+            admissions.push(item.claims.participant);
+            peak = Math.max(peak, ++running);
+            if (admissions.length === 1) {
+                firstAdmissionStarted();
+                await holdFirst;
+            }
+            running--;
+        },
+        permitted: async () => true,
+        health: async () => {},
+    };
+    const server = createAdmissionServer({workerRoots: roots, backend, serviceId: scope.serviceId, serviceIdentity: identity});
+    let releaseRequests = 0;
+    server.on('request', request => {
+        if (request.url === '/v3/release' && ++releaseRequests === 2) {
+            // Let the second request reach the held admission before freeing it.
+            request.once('end', () => setImmediate(continueFirst));
+        }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(async () => {
+        continueFirst();
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+        roots.destroy();
+        identity.destroy();
+    });
+    const endpoint = 'http://127.0.0.1:' + server.address().port;
+    const binding = identity.binding();
+    async function post(operation, payload) {
+        const requestId = nonce();
+        const response = await fetch(endpoint + operation, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({...binding, requestId, payload}),
+        });
+        return {status: response.status, envelope: await response.json(), expected: {...binding, operation, requestId}};
+    }
+    const releases = [];
+    for (const [index, account] of accounts.entries()) {
+        const recipient = crypto.generateKeyPairSync('x25519');
+        const response = await post('/v3/challenge', {
+            participant: account.address.toLowerCase(), appId: '0x' + String(index + 1).padStart(40, '0'),
+            composeHash: nonce(), registry: scope.registry,
+            recipientPublicKey: rawPublicKey(recipient.publicKey), identity: {},
+        });
+        const challenge = verifyServiceResponse(response.envelope, response.expected, response.status);
+        releases.push({
+            challenge: challenge.claims.challenge, signature: account.sign(challenge.digest).signature,
+            evidence: {quote: 'synthetic', eventLog: '[]', appCompose: 'synthetic'},
+        });
+    }
+    const first = post('/v3/release', releases[0]);
+    await firstAdmission;
+    const responses = await Promise.all([first, post('/v3/release', releases[1])]);
+    assert.deepEqual(responses.map(response => response.status), [200, 200]);
+    for (const response of responses) {
+        verifyServiceResponse(response.envelope, response.expected, response.status);
+    }
+    assert.deepEqual(admissions, accounts.map(account => account.address.toLowerCase()));
+    assert.equal(peak, 1);
+    const repeated = await post('/v3/release', releases[1]);
+    assert.equal(repeated.status, 403);
+    assert.throws(() => verifyServiceResponse(repeated.envelope, repeated.expected, 403), {statusCode: 403});
 });

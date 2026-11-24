@@ -8,6 +8,7 @@ on:
       - phala_app_key
     paths:
       - "dfl/**"
+      - "key_service/**"
       - "tee_inference/**"
       - "agent_receipts/**"
       - "pki/**"
@@ -72,6 +73,7 @@ jobs:
         run: |
           npm run build
           npm test
+          node --test ../../key_service/service_identity.test.mjs
 
       - name: Set up Python
         uses: actions/setup-python@v5
