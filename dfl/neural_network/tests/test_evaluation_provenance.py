@@ -25,6 +25,9 @@ def shard(tmp_path):
     [
         "pixels",
         "labels",
+        "invalid_device_signature",
+        "missing_annotation_signature",
+        "annotation_signature_from_another_sample",
         "signer",
         "role",
         "certificate",
@@ -44,6 +47,13 @@ def test_tampered_input_is_rejected_before_dataset_tensors_or_optimizer(shard, m
         values["images"][0, 0, 0] ^= np.uint8(1)
     elif case == "labels":
         values["labels"][0, 0] ^= np.uint8(1)
+    elif case == "invalid_device_signature":
+        values["device_signatures"][0, 0] ^= np.uint8(1)
+    elif case == "missing_annotation_signature":
+        del values["radiologist_signatures"]
+        reason = "lacks signed provenance fields: radiologist_signatures"
+    elif case == "annotation_signature_from_another_sample":
+        values["radiologist_signatures"][0] = values["radiologist_signatures"][1]
     elif case == "signer":
         values["device_signer_ids"][0] = other["signer_id"].encode()
     elif case == "role":
