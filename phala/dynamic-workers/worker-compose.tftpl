@@ -5,6 +5,9 @@ services:
     volumes:
       - /var/run/dstack.sock:/var/run/dstack.sock
       - /var/run/tappd.sock:/var/run/tappd.sock
+%{ if key_service != null ~}
+      - participant-key-state:/var/lib/vita-fl
+%{ endif ~}
     tmpfs:
       - /run/vita-fl:size=16m,mode=0700
 %{ if inference_enabled ~}
@@ -27,7 +30,17 @@ services:
       ACCOUNT_ADDRESS: "${account_address}"
       DEVICE_ID: "${device_id}"
       PRIVATE_KEY: "$${PRIVATE_KEY}"
+%{ if key_service != null ~}
+      PARTICIPANT_KEY_PROVIDER: broker
+      SELLO_SERVICE_KEY_PROVIDER: broker
+      KEY_SERVICE_PROTOCOL: onchain-v3
+      KEY_SERVICE_URL: ${jsonencode(key_service.origin)}
+      KEY_SERVICE_POLICY: ${jsonencode(key_service.policy)}
+      KEY_SERVICE_ID: ${jsonencode(key_service.service_id)}
+      KEY_SERVICE_TRUST_POLICY: ${jsonencode(key_service.trust_policy)}
+%{ else ~}
       PARTICIPANT_KEY_PROVIDER: ephemeral
+%{ endif ~}
       PARTICIPANT_PRIVATE_KEY_RUNTIME_PATH: /run/vita-fl/participant-private.pem
       PARTICIPANT_PUBLIC_KEY_RUNTIME_PATH: /run/vita-fl/participant-public.pem
       REGISTRY_ADDRESS: ""
@@ -90,7 +103,9 @@ services:
       TEE_MODEL_DIR: /tmp/tee-inference/model
       TEE_JOB_DIR: /tmp/tee-inference/jobs
       CHESTMNIST_TEST_DATA: /dfl/config/chestmnist/test_data/test-data.npz
+%{ if key_service == null ~}
       SELLO_SERVICE_KEY_PROVIDER: "ephemeral"
+%{ endif ~}
       SELLO_TOKEN_ISSUER_PUBLIC_KEY: "$${SELLO_TOKEN_ISSUER_PUBLIC_KEY}"
       SCITT_URL: "${sello_scitt_url}"
       SCITT_DEVELOPMENT: "0"
@@ -102,3 +117,7 @@ services:
       - /bin/bash
       - -lc
       - exec /dfl/start_node_neural_network.sh
+%{ if key_service != null ~}
+volumes:
+  participant-key-state:
+%{ endif ~}

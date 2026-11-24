@@ -4,7 +4,7 @@ terraform {
   required_providers {
     phala = {
       source  = "phala-network/phala"
-      version = "0.2.0-beta.3"
+      version = "0.3.0-beta.5"
     }
   }
 }
@@ -19,6 +19,7 @@ resource "phala_app" "worker" {
   name = var.workers[each.key].app_name
   docker_compose = templatefile("${path.module}/worker-compose.tftpl", {
     worker_image                             = var.worker_image
+    key_service                              = var.key_service
     account_address                          = var.workers[each.key].account_address
     device_id                                = var.workers[each.key].device_id
     rpc_url                                  = var.rpc_url
@@ -85,15 +86,13 @@ resource "phala_app" "worker" {
   # Dynamic workers deliberately stay on the smallest requested Phala plan.
   size      = "tdx.small"
   disk_size = 20
-  replicas  = 1
   region    = var.region
   image     = var.os_image
-  node_id   = var.node_id
+  node      = var.node
 
   kms                 = "phala"
   listed              = false
   storage_fs          = "zfs"
-  ssh_authorized_keys = []
   pre_launch_script   = null
   public_logs         = var.public_logs
   public_sysinfo      = var.public_sysinfo

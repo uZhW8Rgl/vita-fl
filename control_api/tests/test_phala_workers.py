@@ -20,6 +20,7 @@ from control_api.phala_workers import (
     dynamic_worker_inventory_json_from_environment,
     load_worker_inventory,
     redact_terraform_output,
+    worker_key_service_from_environment,
 )
 
 
@@ -34,6 +35,22 @@ def inventory_json(count: int = 3) -> str:
             for slot in range(count)
         ]
     )
+
+
+class WorkerKeyServiceConfigTests(unittest.TestCase):
+    def test_passes_pinned_key_service_to_worker_configuration(self) -> None:
+        origin = "https://kms.example"
+        options = {
+            "origin": origin,
+            "policy": "0x" + "1" * 40,
+            "service_id": "2" * 64,
+            "trust_policy": json.dumps({"origin": origin}),
+        }
+        self.assertEqual(worker_key_service_from_environment(json.dumps(options)), options)
+        self.assertIsNone(worker_key_service_from_environment(""))
+        different_trust = dict(options, trust_policy=json.dumps({"origin": "https://other.example"}))
+        with self.assertRaises(WorkerConfigurationError):
+            worker_key_service_from_environment(json.dumps(different_trust))
 
 
 class FakeRunner:
@@ -116,7 +133,7 @@ class WorkerInventoryTests(unittest.TestCase):
             "DYNAMIC_WORKER_KUBO_API_URL": "https://runtime-5001.dstack.example",
             "DYNAMIC_WORKER_KUBO_GATEWAY_URL": "https://runtime-8080.dstack.example",
             "DYNAMIC_WORKER_TELEMETRY_URL": "https://runtime-8091.dstack.example",
-            "PHALA_NODE_ID": "18",
+            "PHALA_NODE": "prod9",
             "DYNAMIC_WORKER_PKI_CA_URL": "https://ca.example.test:9443",
             "DYNAMIC_WORKER_PKI_ROOT_FINGERPRINT": "ab" * 32,
             "DYNAMIC_WORKER_PKI_WORKER_DNS_NAME": "worker.example.test",
@@ -155,7 +172,7 @@ class WorkerInventoryTests(unittest.TestCase):
         self.assertEqual(values["dfl_grad_clip_norm"], "4")
         self.assertEqual(values["dfl_pos_weight_cap"], "8")
         self.assertEqual(values["os_image"], "dstack-dev-0.5.9")
-        self.assertEqual(values["node_id"], 18)
+        self.assertEqual(values["node"], "prod9")
         self.assertEqual(values["pki_ca_url"], "https://ca.example.test:9443")
         self.assertEqual(values["pki_root_fingerprint"], "ab" * 32)
         self.assertEqual(values["pki_worker_dns_name"], "worker.example.test")
@@ -643,6 +660,17 @@ class TerraformReconciliationTests(unittest.TestCase):
 
             self.assertEqual(result, {})
             run.assert_not_called()
+
+    def test_status_initializes_provider_before_opening_existing_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            instance = self.runner(Path(temporary_directory))
+            instance.state_path.write_text("{}", encoding="utf-8")
+            completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="{}", stderr="")
+            with mock.patch.object(instance, "_run", return_value=completed) as run:
+                self.assertEqual(instance.status(), {})
+                self.assertEqual(instance.status(), {})
+            self.assertEqual(run.call_args_list[0].args, ("init", "-input=false", "-no-color"))
+            self.assertEqual([call.args[0] for call in run.call_args_list], ["init", "output", "output"])
 
     def test_reconcile_fails_closed_when_tfvars_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
