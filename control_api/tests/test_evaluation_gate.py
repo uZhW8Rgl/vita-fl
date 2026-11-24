@@ -90,6 +90,28 @@ class GateStateTests(unittest.TestCase):
             self.assertEqual(gate.status()["blocked_total"], 0)
 
 
+class GateRosterTests(unittest.TestCase):
+    def test_frozen_ledger_membership_is_independent_of_registration_order(self):
+        with TemporaryDirectory() as directory:
+            gate = UploadGate(Path(directory) / "gate.json")
+            gate.arm(RUN, 1, 2, 6)
+            gate.bind_roster(ROSTER)
+            roster = {"committed": True, "frozen": True, "roster": list(reversed(ROSTER))}
+            with (
+                patch.object(server, "_evaluation_gate", gate),
+                patch.object(server, "runtime_contract_env_values", return_value={}),
+                patch.object(server, "read_run_roster_state", return_value=roster),
+                patch.object(server, "read_chain_round", return_value=1),
+                patch.object(server, "read_current_aggregator", return_value={"address": AGGREGATOR}),
+            ):
+                context = server.evaluation_gate_chain_context()
+                self.assertTrue(gate.decision(RUN, 1, AGGREGATOR, ROSTER[1], **context)["allow"])
+                self.assertFalse(gate.decision(RUN, 1, AGGREGATOR, ROSTER[-1], **context)["allow"])
+                roster["roster"][-1] = roster["roster"][0]
+                with self.assertRaisesRegex(GateError, "current frozen registry roster"):
+                    server.evaluation_gate_chain_context()
+
+
 class GateApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = TemporaryDirectory()

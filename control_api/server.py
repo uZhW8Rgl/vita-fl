@@ -3166,7 +3166,9 @@ def evaluation_gate_chain_context() -> dict[str, Any]:
     if (
         not roster.get("committed")
         or not roster.get("frozen")
-        or [x.lower() for x in roster["roster"]] != gate.get("roster")
+        # The ledger snapshots devices in registration order, while the
+        # gate selects its clients in the configured deployment order.
+        or sorted(x.lower() for x in roster["roster"]) != sorted(gate.get("roster") or [])
     ):
         raise GateError("evaluation gate is not bound to the current frozen registry roster")
     round_number = read_chain_round(values)
