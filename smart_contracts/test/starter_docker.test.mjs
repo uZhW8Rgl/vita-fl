@@ -244,6 +244,7 @@ test("worker policies are pre-rendered from the dynamic worker template", () => 
 
 test("prod9 base-runtime policy quote is explicit, immutable, and separate from PCCS collateral", () => {
   const referencePath = "data/dstack-dev-0.5.9-de9c74f0-reference-tdx-quote";
+  const workerReferencePath = "data/dstack-0.5.12-reference-tdx-quote";
   const containerReferencePath = `/dfl/${referencePath}`;
   const quote = Buffer.from(dstackReferenceQuoteHex, "hex");
   const measurementAt = (offset) => quote.subarray(offset, offset + 48).toString("hex");
@@ -273,6 +274,8 @@ test("prod9 base-runtime policy quote is explicit, immutable, and separate from 
   assert.ok(
     smartContractsDockerfile.includes(`COPY ${referencePath} ./${referencePath}`),
   );
+  assert.ok(smartContractsDockerfile.includes(`COPY ${workerReferencePath} ./${workerReferencePath}`));
+  assert.ok(smartContractsWorkflow.includes(`- "${workerReferencePath}"`));
   assert.match(
     phalaEnvExample,
     /^PCCS_QUOTE_PATH=\.\.\/data\/phala_tdx_quote$/m,
