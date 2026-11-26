@@ -486,9 +486,15 @@ variable "dynamic_worker_node_id" {
   default     = null
 
   validation {
-    condition     = var.dynamic_worker_node_id == null || (var.dynamic_worker_node_id > 0 && floor(var.dynamic_worker_node_id) == var.dynamic_worker_node_id)
+    condition     = var.dynamic_worker_node_id == null ? true : (var.dynamic_worker_node_id > 0 && floor(var.dynamic_worker_node_id) == var.dynamic_worker_node_id)
     error_message = "dynamic_worker_node_id must be null or a positive integer."
   }
+}
+
+variable "dynamic_worker_node" {
+  description = "Optional physical node name for the dynamic Worker provider."
+  type        = string
+  default     = null
 }
 
 variable "contracts_disk_size" {
@@ -1183,4 +1189,14 @@ variable "evaluation_gates_enabled" {
   description = "Enable cooperative evaluation-only upload fault injection; disabled for normal deployments."
   type        = bool
   default     = false
+}
+variable "dynamic_worker_key_service" {
+  description = "Preconfigured onchain-v3 key service for dynamic Phala Workers."
+  type = object({
+    origin       = string
+    policy       = string
+    service_id   = optional(string)
+    trust_policy = string
+  })
+  default = null
 }

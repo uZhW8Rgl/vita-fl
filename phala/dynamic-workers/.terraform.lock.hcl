@@ -2,16 +2,16 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.terraform.io/phala-network/phala" {
-  version     = "0.2.0-beta.3"
-  constraints = "0.2.0-beta.3"
+  version     = "0.3.0-beta.5"
+  constraints = "0.3.0-beta.5"
   hashes = [
-    "h1:r5DDXCKdKHXpPhpEHa2YtPGlfsB9cxGfZEzYuB8pD8s=",
-    "zh:2186a97270c6c8af1b0801e40351a01f20e1321768a55f352e5f6b2a91e67537",
-    "zh:29726729c30d63c56c54eb9ef9e75af508b515e3928f2610874bd334eb732d2d",
-    "zh:4cbc837711ff75be81b2e9ae7568c6d0b3463f689698e8ef3f627ef7cd5cd228",
-    "zh:53c571afbf4ec69c0c8018e41cbde7b32db4f7ead59897e13ff3cef97cb31ba0",
-    "zh:677b9a1aed6f21ec50c2a65636235e48f89808884f943752b7a440176edafb5d",
+    "h1:Tt2G/PJsEIwr8l710dvfLDVQdZ7P43Df4lv4xKirtAs=",
+    "zh:27fcdfe8e0ae0469e57d71cdcba2233bd7ce47117eb3c251793119e867b7a27a",
+    "zh:6062310fedf28b4209b7483276245f0212eea20be588e059d2cb14006c53a245",
+    "zh:6f57f6102839d4469275fc6964dad02813be99c2d6f11af9c529ee2340f0080e",
+    "zh:8e450416682988020553968751b6eed23da6e85c66454962aa1f8560ae03ab2b",
+    "zh:e1293d498d579d2f97d5c7e45073f158b1329c7352d371a50c68d97b0a6443e3",
     "zh:f809ab383cca0a5f83072981c64208cbd7fa67e986a86ee02dd2c82333221e32",
-    "zh:fdfc2c6ca9bdea65abd3d72452df9f1c5f16cc0f4dda8661dbb3780f8c035599",
+    "zh:f912be1ebc108ae39fa316fdc0fa514f13ac0eea5c4d85d04793c7b73f61db18",
   ]
 }

@@ -123,14 +123,14 @@ variable "os_image" {
   default = "dstack-dev-0.5.9"
 }
 
-variable "node_id" {
-  description = "Optional Phala teepod placement ID for all dynamic worker CVMs."
-  type        = number
+variable "node" {
+  description = "Optional physical Phala node name for the dynamic worker CVMs."
+  type        = string
   default     = null
 
   validation {
-    condition     = var.node_id == null || (var.node_id > 0 && floor(var.node_id) == var.node_id)
-    error_message = "node_id must be null or a positive integer."
+    condition     = var.node == null ? true : can(regex("^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$", var.node))
+    error_message = "node must be null or a physical Phala node name."
   }
 }
 
@@ -255,4 +255,14 @@ variable "evaluation_gate_run_id" {
     condition     = var.evaluation_gate_run_id == "" || can(regex("^[a-zA-Z0-9_-]{32,128}$", var.evaluation_gate_run_id))
     error_message = "evaluation_gate_run_id must pin the administrator-prearmed run."
   }
+}
+variable "key_service" {
+  description = "Pinned onchain-v3 key service for training and inference Workers."
+  type = object({
+    origin       = string
+    policy       = string
+    service_id   = optional(string)
+    trust_policy = string
+  })
+  default = null
 }

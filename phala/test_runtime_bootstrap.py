@@ -53,6 +53,7 @@ class RuntimeBootstrapTests(unittest.TestCase):
                 "worker_image": "ghcr.io/example/worker@sha256:" + "cd" * 32,
                 "telemetry_url": "",
                 "agent_pop_registry": json.dumps({"master-thesis-agent": "test-agent-pop-public-key"}),
+                "key_service": None,
             }
         )
         environment = {

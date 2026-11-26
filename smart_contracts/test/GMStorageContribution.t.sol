@@ -229,6 +229,21 @@ contract GMStorageContributionTest is Test {
         assertEq(gmStorage.getContribution(worker), 1);
     }
 
+    function testAcceptedContributionIncreasesWorkerSelectionWeight() public {
+        assertEq(gmStorage.getContribution(worker), 0);
+        assertEq(gmStorage.getContribution(aggregator), 0);
+        assertEq(gmStorage.getWeightedRandomContributor(0), worker);
+        assertEq(gmStorage.getWeightedRandomContributor(1), aggregator);
+
+        record(0, worker, keccak256("round-zero-model"));
+
+        assertEq(gmStorage.getContribution(worker), 1);
+        assertEq(gmStorage.getWeightedRandomContributor(0), worker);
+        assertEq(gmStorage.getWeightedRandomContributor(1), worker);
+        assertEq(gmStorage.getWeightedRandomContributor(2), aggregator);
+        assertEq(gmStorage.getWeightedRandomContributor(3), worker);
+    }
+
     function testIdenticalRetryIsIdempotent() public {
         bytes32 modelHash = keccak256("round-zero-model");
 

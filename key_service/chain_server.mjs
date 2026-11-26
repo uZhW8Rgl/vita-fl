@@ -7,6 +7,7 @@ import {KEY_ADMISSION_ABI} from '../dfl/node_server/dist/key_admission_abi.js';
 import {canonicalClaims,encryptApplicationKey} from '../dfl/node_server/dist/attested_key_protocol.js';
 import {hex32} from '../dfl/node_server/dist/service_attestation.js';
 const {Web3}=createRequire(new URL('../dfl/node_server/package.json',import.meta.url))('web3');
+const MAX_QUEUED_RELEASES = 32;
 export const normalIdentity=x=>({actionKey:String(x.actionKey).toLowerCase(),rsaPublicKey:String(x.rsaPublicKey).toLowerCase(),
     selloKey:String(x.selloKey).toLowerCase(),airKey:String(x.airKey).toLowerCase()});
 export function validateIdentity(x){
@@ -64,7 +65,10 @@ export async function createAdmissionBackend(settings){
 }
 export function createAdmissionServer({workerRoots,backend,serviceId,serviceIdentity,now=Date.now}){
     if(!serviceIdentity)throw new Error('An attested service identity is required');
-    const pending=new Map();let active=0,completed=0;
+    const pending=new Map();
+    let admissionTail = Promise.resolve();
+    let queued = 0;
+    let completed = 0;
     const server=http.createServer(async(req,res)=>{
         let requestId;
         const send=(status,value)=>{
@@ -103,11 +107,19 @@ export function createAdmissionServer({workerRoots,backend,serviceId,serviceIden
             }
             if(Object.keys(value).sort().join()!==['challenge','signature','evidence'].sort().join()||!hex32(value.challenge))throw new Error();
             const item=pending.get(value.challenge);pending.delete(value.challenge);
-            if(!item||item.expires<=now()||active>=1)throw new Error();
+            if(!item||item.expires<=now()||queued>=MAX_QUEUED_RELEASES)throw new Error();
             if(new Web3().eth.accounts.recover(item.digest,value.signature).toLowerCase()!==item.claims.participant)throw new Error();
             if(!value.evidence||Object.keys(value.evidence).sort().join()!==['quote','eventLog','appCompose'].sort().join())throw new Error();
-            active++;
+            // Keep on-chain appraisal serial while allowing other valid workers
+            // to wait with their already consumed, time-limited challenges.
+            const previous = admissionTail;
+            let finish;
+            admissionTail = new Promise(resolve => { finish = resolve; });
+            queued++;
             try{
+                await previous;
+                if (item.expires <= now() || res.destroyed) throw new Error();
+                await serviceIdentity.ensureAuthorised();
                 await backend.admit(item,value.signature,value.evidence);
                 if(item.expires<=now()||!await backend.permitted(item))throw new Error();
                 await serviceIdentity.ensureAuthorised();
@@ -115,7 +127,10 @@ export function createAdmissionServer({workerRoots,backend,serviceId,serviceIden
                 // the fresh quote and policy have been accepted on-chain.
                 const key=await workerRoots.applicationKey(item.claims,{restoring:item.request.restoring});
                 try{send(200,encryptApplicationKey(key,item.claims));completed++;}finally{key.fill(0);}
-            }finally{active--;}
+            }finally{
+                queued--;
+                finish();
+            }
         }catch{send(403,{error:'On-chain admission or release rejected'});}
     });
     server.requestTimeout=10000;server.headersTimeout=10000;return server;

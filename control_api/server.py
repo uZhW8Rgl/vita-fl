@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 
 from control_api.evaluation_gate import GateError, UploadGate
 from control_api.evaluation_gate import enabled as evaluation_gates_enabled
-from control_api.phala_workers import WorkerCapacityError
+from control_api.phala_workers import WorkerCapacityError, worker_key_service_from_environment
 
 WORKSPACE_ROOT = Path(os.environ.get("TRAINING_WORKSPACE_ROOT", "/workspace")).resolve()
 
@@ -2923,6 +2923,10 @@ async def initialize_contract_stack() -> dict[str, Any]:
             "smart-contracts",
             CONTRACT_TIMEOUT_SECONDS,
         )
+        logs = [stop_result, restart_anvil_result, restart_prometheus_result, start_result]
+        if worker_key_service_from_environment(os.environ.get("DYNAMIC_WORKER_KEY_SERVICE", "")) is not None:
+            # Admission has a new ledger-specific identity after redeployment.
+            logs.append(await restart_phala_container("key-service", "http://key-service:8000/v2/config"))
         contract_state = {
             **exit_state,
             "phase": "deployed",
@@ -2932,7 +2936,7 @@ async def initialize_contract_stack() -> dict[str, Any]:
             "contract_state": contract_state,
             "status": await phala_runtime_status(),
             "phala_workers": worker_status,
-            "logs": [stop_result, restart_anvil_result, restart_prometheus_result, start_result],
+            "logs": logs,
         }
 
     worker_services = _available_worker_services()
@@ -3162,7 +3166,9 @@ def evaluation_gate_chain_context() -> dict[str, Any]:
     if (
         not roster.get("committed")
         or not roster.get("frozen")
-        or [x.lower() for x in roster["roster"]] != gate.get("roster")
+        # The ledger snapshots devices in registration order, while the
+        # gate selects its clients in the configured deployment order.
+        or sorted(x.lower() for x in roster["roster"]) != sorted(gate.get("roster") or [])
     ):
         raise GateError("evaluation gate is not bound to the current frozen registry roster")
     round_number = read_chain_round(values)

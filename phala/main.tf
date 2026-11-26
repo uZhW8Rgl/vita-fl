@@ -32,6 +32,7 @@ locals {
 
   worker_policy_reference_inputs = {
     worker_image                             = var.worker_image
+    key_service                              = var.dynamic_worker_key_service
     account_address                          = var.account_address
     rpc_url                                  = local.worker_policy_runtime_rpc_url
     kubo_api_url                             = "http://kubo-policy-reference.invalid"
@@ -208,7 +209,7 @@ locals {
     initial_dynamic_worker_count         = min(var.initial_dynamic_worker_count, var.max_dynamic_workers)
     region                               = var.region
     os_image                             = var.dynamic_worker_os_image
-    node_id                              = var.dynamic_worker_node_id == null ? "" : tostring(var.dynamic_worker_node_id)
+    dynamic_worker_node                  = var.dynamic_worker_node == null ? "" : var.dynamic_worker_node
     pki_ca_url                           = var.pki_ca_url
     pki_root_fingerprint                 = var.pki_root_fingerprint
     pki_worker_dns_name                  = var.pki_worker_dns_name
@@ -296,6 +297,8 @@ resource "phala_app" "contract_runtime" {
     AGENT_POP_SIGNING_SEED          = var.agent_pop_signing_seed
     SELLO_OWNER_HPKE_PRIVATE_KEY    = var.sello_owner_hpke_private_key
     SELLO_SERVICE_REGISTRY          = var.sello_service_registry
+  } : {}, var.enable_phala_control_api && var.dynamic_worker_key_service != null ? {
+    DYNAMIC_WORKER_KEY_SERVICE = jsonencode(var.dynamic_worker_key_service)
   } : {})
   size = var.contracts_size
 

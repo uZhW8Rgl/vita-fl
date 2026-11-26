@@ -232,7 +232,7 @@ def complete_receiver_call(
     call_id = hashlib.sha256(
         verified.token_ref + verified.kid + call.action.encode() + verified.envelope_sha256.encode()
     ).hexdigest()
-    directory = Path("/tmp/agent-tool-receipts") / call_id
+    directory = Path(os.environ.get("AGENT_TOOL_RECEIPT_DIR", "/tmp/agent-tool-receipts")) / call_id
     directory.mkdir(parents=True, exist_ok=True)
     envelope_path = directory / "receiver-receipt.cose"
     envelope_path.write_bytes(envelope)

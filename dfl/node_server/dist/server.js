@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { snapshotRegisteredRunRoster, isRunParticipant } from "./bc_client.js";
+import { getAuthorizedDevices, snapshotRegisteredRunRoster, isRunParticipant } from "./bc_client.js";
 // code adapted from pinata docs https://docs.pinata.cloud/quickstart/node-js
 import 'dotenv/config';
 import path from 'path';
@@ -379,10 +379,12 @@ function teeInferenceEnabled() {
     return /^(?:1|true|yes)$/i.test(String(process.env.TEE_INFERENCE_ENABLED || '').trim());
 }
 function currentSelloReceiptKey() {
-    if (!teeInferenceEnabled())
+    const usesOnchainKeyAdmission = process.env.PARTICIPANT_KEY_PROVIDER === "broker"
+        && process.env.KEY_SERVICE_PROTOCOL !== "online-v1";
+    if (!teeInferenceEnabled() && !usesOnchainKeyAdmission)
         return ZERO_BYTES32;
     if (!Buffer.isBuffer(activeSelloReceiptPublicKey) || activeSelloReceiptPublicKey.length !== 32) {
-        throw new Error("TEE inference is enabled but its app-bound Sello receipt key is unavailable.");
+        throw new Error("The required app-bound Sello key is unavailable.");
     }
     return `0x${activeSelloReceiptPublicKey.toString("hex")}`;
 }

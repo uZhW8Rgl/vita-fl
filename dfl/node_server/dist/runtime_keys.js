@@ -64,7 +64,7 @@ export const readRuntimeSigningSeed = async (name, directory = RUNTIME_KEY_DIREC
     }
     return seed;
 };
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+async function initializeFromEnvironment() {
     if (process.env.PARTICIPANT_KEY_PROVIDER === "broker") {
         const { initializeAttestedRuntimeKeys } = await import("./attested_keys.js");
         await initializeAttestedRuntimeKeys();
@@ -76,4 +76,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     else {
         await initializeRuntimeSigningKeys();
     }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    // Both provider modules also import the runtime-key helpers above.
+    // Finish evaluating this module before waiting for either dynamic import.
+    void initializeFromEnvironment().catch((error) => {
+        console.error("Runtime key initialization failed:", error);
+        process.exitCode = 1;
+    });
 }

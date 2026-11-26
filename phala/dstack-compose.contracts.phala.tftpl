@@ -134,16 +134,7 @@ ${dynamic_worker_inventory_environment}
     command:
       - bash
       - -ec
-      - |
-        if [ -n "${node_id}" ]; then
-          case "${node_id}" in
-            *[!0-9]*) echo "PHALA_NODE_ID must be a positive integer" >&2; exit 1 ;;
-          esac
-          if ! grep -Eq '^[[:space:]]*node_id[[:space:]]*=' /app/phala/dynamic-workers/main.tf; then
-            sed -i "/^[[:space:]]*image[[:space:]]*= var\\.os_image$/a\\  node_id   = ${node_id}" /app/phala/dynamic-workers/main.tf
-          fi
-        fi
-        exec python control_api/server.py
+      - exec python control_api/server.py
     ports:
       - "8091:8091"
     environment:
@@ -164,6 +155,7 @@ ${dynamic_worker_inventory_environment}
       DYNAMIC_WORKER_INVENTORY: "$${DYNAMIC_WORKER_INVENTORY}"
 ${dynamic_worker_inventory_environment}
       DYNAMIC_WORKER_IMAGE: "${worker_image}"
+      DYNAMIC_WORKER_KEY_SERVICE: "$${DYNAMIC_WORKER_KEY_SERVICE}"
       DYNAMIC_WORKER_RPC_URL: "${dynamic_worker_rpc_url}"
       DYNAMIC_WORKER_KUBO_API_URL: "${dynamic_worker_kubo_api_url}"
       DYNAMIC_WORKER_KUBO_GATEWAY_URL: "${dynamic_worker_kubo_gateway_url}"
@@ -183,7 +175,7 @@ ${dynamic_worker_inventory_environment}
       WORKER_COUNT: "${initial_dynamic_worker_count}"
       PHALA_REGION: "${region}"
       PHALA_OS_IMAGE: "${os_image}"
-      PHALA_NODE_ID: "${node_id}"
+      PHALA_NODE: "${dynamic_worker_node}"
       CLIENT_LIMIT: "${client_limit}"
       EPOCH: "${epoch}"
       ROUND: "${round}"

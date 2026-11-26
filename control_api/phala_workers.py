@@ -97,7 +97,7 @@ class WorkerDeploymentConfig:
     reference_gas_price_timestamp_utc: str = ""
     region: str = "US-WEST-1"
     os_image: str = "dstack-dev-0.5.9"
-    node_id: int | None = None
+    node: str | None = None
     epoch: int = 1
     round: int = 5
     dfl_model_seed: str = "42"
@@ -133,6 +133,7 @@ class WorkerDeploymentConfig:
     agent_pop_registry: str = "{}"
     evaluation_gate_url: str = ""
     evaluation_gate_run_id: str = ""
+    key_service: dict[str, str] | None = None
 
     def terraform_values(self) -> dict[str, Any]:
         values = asdict(self)
@@ -375,6 +376,7 @@ class SubprocessTerraformRunner:
         self.state_path = self.state_dir / "terraform.tfstate"
         self.tfvars_path = self.state_dir / "workers.auto.tfvars.json"
         self.tf_data_dir = self.state_dir / ".terraform"
+        self._initialized = False
 
     def _environment(self) -> dict[str, str]:
         environment = os.environ.copy()
@@ -456,9 +458,14 @@ class SubprocessTerraformRunner:
         temporary.chmod(0o600)
         temporary.replace(self.tfvars_path)
 
+    def _initialize(self) -> None:
+        if not self._initialized:
+            self._run("init", "-input=false", "-no-color")
+            self._initialized = True
+
     def apply(self, workers: dict[str, dict[str, Any]]) -> dict[str, Any]:
         self._write_tfvars(workers)
-        self._run("init", "-input=false", "-no-color")
+        self._initialize()
         self._run(
             "apply",
             "-input=false",
@@ -479,7 +486,7 @@ class SubprocessTerraformRunner:
                 "Terraform worker state exists without its variable file; "
                 "refusing to trust potentially stale worker outputs"
             )
-        self._run("init", "-input=false", "-no-color")
+        self._initialize()
         self._run(
             "apply",
             "-refresh-only",
@@ -494,6 +501,7 @@ class SubprocessTerraformRunner:
     def status(self) -> dict[str, Any]:
         if not self.state_path.is_file():
             return {}
+        self._initialize()
         result = self._run("output", "-json", f"-state={self.state_path}")
         payload = json.loads(result.stdout or "{}")
         workers = payload.get("workers", {}).get("value", {})
@@ -622,6 +630,40 @@ class PhalaWorkerController:
         }
 
 
+def worker_key_service_from_environment(raw: str) -> dict[str, str] | None:
+    if not raw.strip():
+        return None
+    try:
+        options = json.loads(raw)
+        if options is None:
+            return None
+        if (
+            not isinstance(options, dict)
+            or set(options) - {"service_id"} != {"origin", "policy", "trust_policy"}
+            or not all(isinstance(value, str) for value in options.values())
+        ):
+            raise ValueError
+        origin = urllib.parse.urlsplit(options["origin"])
+        trust = json.loads(options["trust_policy"])
+        if (
+            origin.scheme != "https"
+            or not origin.hostname
+            or origin.username is not None
+            or origin.password is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or not re.fullmatch(r"0x[0-9a-fA-F]{40}", options["policy"])
+            or ("service_id" in options and not re.fullmatch(r"[0-9a-f]{64}", options["service_id"]))
+            or not isinstance(trust, dict)
+            or trust.get("origin") != options["origin"]
+        ):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise WorkerConfigurationError("invalid dynamic Worker key service configuration") from None
+    return options
+
+
 def controller_from_environment() -> PhalaWorkerController:
     """Construct the production controller without ever logging its secrets."""
 
@@ -645,19 +687,10 @@ def controller_from_environment() -> PhalaWorkerController:
         except ValueError as exc:
             raise WorkerConfigurationError(f"{name} must be an integer") from exc
 
-    def optional_integer(name: str) -> int | None:
-        raw = os.environ.get(name, "").strip()
-        if not raw:
-            return None
-        try:
-            value = int(raw)
-        except ValueError as exc:
-            raise WorkerConfigurationError(f"{name} must be an integer") from exc
-        if value <= 0:
-            raise WorkerConfigurationError(f"{name} must be a positive integer")
-        return value
-
     inventory = load_worker_inventory(inventory_json)
+    node = os.environ.get("PHALA_NODE", "").strip() or None
+    if node is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,62}", node):
+        raise WorkerConfigurationError("PHALA_NODE must be a physical Phala node name")
     telemetry_url = os.environ.get("DYNAMIC_WORKER_TELEMETRY_URL", "").strip()
     if not telemetry_url:
         parsed_rpc_url = urllib.parse.urlsplit(required["DYNAMIC_WORKER_RPC_URL"])
@@ -672,6 +705,7 @@ def controller_from_environment() -> PhalaWorkerController:
         kubo_api_url=required["DYNAMIC_WORKER_KUBO_API_URL"],
         kubo_gateway_url=required["DYNAMIC_WORKER_KUBO_GATEWAY_URL"],
         telemetry_url=telemetry_url,
+        key_service=worker_key_service_from_environment(os.environ.get("DYNAMIC_WORKER_KEY_SERVICE", "")),
         evaluation_gate_url=(
             telemetry_url if os.environ.get("EVALUATION_GATES_ENABLED", "false").lower() in {"1", "true"} else ""
         ),
@@ -701,7 +735,7 @@ def controller_from_environment() -> PhalaWorkerController:
         reference_gas_price_timestamp_utc=os.environ.get("REFERENCE_GAS_PRICE_TIMESTAMP_UTC", ""),
         region=os.environ.get("PHALA_REGION", "US-WEST-1"),
         os_image=os.environ.get("PHALA_OS_IMAGE", "dstack-dev-0.5.9"),
-        node_id=optional_integer("PHALA_NODE_ID"),
+        node=node,
         epoch=integer("EPOCH", 1),
         round=integer("ROUND", 5),
         dfl_model_seed=os.environ.get("DFL_MODEL_SEED", "42"),

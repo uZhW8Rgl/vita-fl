@@ -10,6 +10,7 @@ on:
       - "control_api/**"
       - "observability/**"
       - "phala/dynamic-workers/**"
+      - "smart_contracts/data/platform-prelaunch/v0.0.21.json"
       - "phala/build_worker_inventory.py"
       - "phala/requirements.txt"
       - ".github/workflows/publish-control-api.yml"

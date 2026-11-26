@@ -7,8 +7,11 @@ const [settingsFile,manifestFile,participant,appId,composeHash]=process.argv.sli
 if(!settingsFile||!manifestFile||![participant,appId].every(x=>/^0x[a-f0-9]{40}$/.test(x))||!/^[a-f0-9]{64}$/.test(composeHash))throw new Error('Explicit settings, reviewed manifest, participant, app and measured compose hash required');
 const settings=JSON.parse(await fs.readFile(settingsFile,'utf8')),manifest=JSON.parse(await fs.readFile(manifestFile,'utf8'));
 const url=new URL(settings.rpcUrl);
+const pinnedPhalaHost=typeof settings.runtimeAppId==='string' &&
+    /^[a-f0-9]{40}$/.test(settings.runtimeAppId) &&
+    new RegExp('^'+settings.runtimeAppId+'-8545\\.dstack(?:-pha1?)?-prod[0-9]+\\.phala\\.network$').test(url.hostname);
 if(!((url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))||
-    (url.protocol==='https:'&&new RegExp('^'+settings.runtimeAppId+'-8545\\.dstack(?:-pha)?-prod[0-9]+\\.phala\\.network$').test(url.hostname)))||url.username||url.password)throw new Error('Pinned Phala Anvil endpoint required');
+    (url.protocol==='https:'&&pinnedPhalaHost))||url.username||url.password)throw new Error('Pinned Phala Anvil endpoint required');
 const web3=new Web3(settings.rpcUrl);
 if(await web3.eth.getChainId()!==31337n||web3.utils.keccak256(await web3.eth.getCode(settings.policy))!==settings.codeHash)throw new Error('Anvil policy pin mismatch');
 const policy=new web3.eth.Contract(KEY_ADMISSION_ABI,settings.policy);
