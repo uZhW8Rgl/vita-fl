@@ -5,7 +5,8 @@ import 'dotenv/config';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getActiveModelBundle, getCurrentGM, getCurrentGMSignature, getCurrentGMKeyBundle, getCurrentState, getAggregatorEndpoint, setAggregatorEndpoint, setCurrentState, getTopContributor, triggerAggregatorSelection, reportAggregatorTimeout, getRound, getCompletedRoundCount, getLastSelectionRound, isAuthorized, isDeviceRegistrationCurrent, getCommittedRunRosterState, getDevicePublicKey, getDeviceActionKey, getDeviceRegistrationReportData, getBlockchainChainId, getMedicalSignerSnapshot, registerDeviceWithKeyAdmission, registerDeviceWithTeeQuoteAndRtmr3Events, createModelSubmissionCommitment, recordModelSubmission, openModelSubmissions, closeModelSubmissions, getRoundAggregationPolicy, hasSubmittedModel, getModelSubmissionHash, isGlobalModelPublished, isRoundCompleted, isRoundAborted, configureParticipantActionSigner, fundParticipantActionKey } from "./bc_client.js";
-import { getCurrentModel, pinFile, getFileFromIPFS, updateGM } from "./ipfs.js";
+import { fetchIPFSBytes, getCurrentModel, pinFile, getFileFromIPFS, updateGM } from "./ipfs.js";
+import { modelUploadSigningPayload, requireModelPackageCid } from "./model_upload.js";
 import { canCloseRoundInputs, deriveTimingConfig, nextAggregatorTimeoutTracker, requireClosedRoundInputs, selectionGapRecoveryNeeded, shouldDeferAggregatorTimeout, validateTimingConfig, waitForRoundInputs } from "./state_timing.js";
 import {
     loadParticipantKey,
@@ -54,7 +55,11 @@ let modelUploadQueue = Promise.resolve();
 const verifiedAbortedAttemptRounds = new Set<number>();
 const pythonServiceUrl = process.env.PYTHON_SERVICE_URL || 'http://127.0.0.1:8000';
 const modelUploadPort = Number(process.env.MODEL_UPLOAD_PORT || 8001);
-const maxModelUploadBytes = Number(process.env.MODEL_UPLOAD_MAX_BYTES || 25 * 1024 * 1024);
+const maxModelPackageBytes = Number(process.env.MODEL_UPLOAD_MAX_BYTES || 25 * 1024 * 1024);
+const maxModelReferenceBytes = 16 * 1024;
+if (!Number.isSafeInteger(maxModelPackageBytes) || maxModelPackageBytes <= 0) {
+    throw new Error('MODEL_UPLOAD_MAX_BYTES must be a positive integer');
+}
 const participantPrivateKeyRuntimePath =
     process.env.PARTICIPANT_PRIVATE_KEY_RUNTIME_PATH ||
     PARTICIPANT_PRIVATE_KEY_RUNTIME_PATH;
@@ -384,51 +389,6 @@ async function modelFileHash(filePath) {
     return modelBytesHash(await fs.readFile(filePath));
 }
 
-function uint256Bytes(value, label) {
-    const integer = BigInt(value);
-    if (integer < 0n || integer >= (1n << 256n)) {
-        throw new Error(`${label} is outside the uint256 range`);
-    }
-    return Buffer.from(integer.toString(16).padStart(64, '0'), 'hex');
-}
-
-function addressBytes(value, label) {
-    const address = String(value || '');
-    if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
-        throw new Error(`${label} must be a 20-byte Ethereum address`);
-    }
-    return Buffer.from(address.slice(2), 'hex');
-}
-
-function sha256Bytes(value) {
-    return crypto.createHash('sha256').update(value).digest();
-}
-
-function modelUploadSigningPayload({
-    packageBytes,
-    round,
-    chainId,
-    gmStorageAddress,
-    aggregatorAddress,
-    workerAddress,
-    parentModelCid,
-    parentSignatureCid,
-    parentKeyBundleCid,
-}) {
-    return Buffer.concat([
-        sha256Bytes(Buffer.from('VITAFL_MODEL_UPLOAD_V1', 'utf8')),
-        uint256Bytes(round, 'model upload round'),
-        uint256Bytes(chainId, 'model upload chain id'),
-        addressBytes(gmStorageAddress, 'GMStorage address'),
-        addressBytes(aggregatorAddress, 'expected aggregator'),
-        addressBytes(workerAddress, 'worker address'),
-        sha256Bytes(Buffer.from(String(parentModelCid), 'utf8')),
-        sha256Bytes(Buffer.from(String(parentSignatureCid), 'utf8')),
-        sha256Bytes(Buffer.from(String(parentKeyBundleCid), 'utf8')),
-        sha256Bytes(packageBytes),
-    ]);
-}
-
 function gatewayDomainFromEnvironment() {
     const explicit = String(process.env.DSTACK_GATEWAY_DOMAIN || '').trim().replace(/^\./, '');
     if (explicit) return explicit;
@@ -470,24 +430,31 @@ function ownTeeInferenceEndpoint(_appId) {
     return endpoint.origin;
 }
 
-async function uploadLocalModel(
+async function pinLocalModelPackage() {
+    const packagePath = './data/lm.bin.enc';
+    const [packageBytes, modelHash] = await Promise.all([
+        fs.readFile(packagePath),
+        modelFileHash('./data/lm.bin'),
+    ]);
+    if (!packageBytes.length || packageBytes.length > maxModelPackageBytes) {
+        throw new Error('Encrypted model package is empty or exceeds MODEL_UPLOAD_MAX_BYTES');
+    }
+    const packageCid = requireModelPackageCid(await pinFile(packagePath, packageBytes, modelTransferTimeoutMs));
+    return {
+        packageCid,
+        packageHash: modelBytesHash(packageBytes),
+        modelHash,
+    };
+}
+
+async function submitLocalModelReference(
     endpoint,
     deviceId,
     expectedRound,
     expectedAggregator,
     parentModel,
+    { packageCid, packageHash, modelHash },
 ) {
-    const packageBytes = await fs.readFile('./data/lm.bin.enc');
-    const modelHash = normalizeHashHex(
-        await modelFileHash('./data/lm.bin'),
-        32,
-        'local plaintext model SHA-256',
-    );
-    const packageHash = normalizeHashHex(
-        modelBytesHash(packageBytes),
-        32,
-        'encrypted model package SHA-256',
-    );
     const commitment = await createModelSubmissionCommitment(
         expectedRound,
         deviceId,
@@ -501,7 +468,8 @@ async function uploadLocalModel(
     }
     const chainId = await getBlockchainChainId();
     const signingPayload = modelUploadSigningPayload({
-        packageBytes,
+        packageCid,
+        packageHash,
         round: expectedRound,
         chainId,
         gmStorageAddress: process.env.GM_STORAGE_ADDRESS,
@@ -532,7 +500,7 @@ async function uploadLocalModel(
                 parent_model_cid: parentModel.modelCid,
                 parent_signature_cid: parentModel.sigCid,
                 parent_key_bundle_cid: parentModel.keyBundleCid,
-                package_base64: packageBytes.toString('base64'),
+                package_cid: packageCid,
                 signature_base64: signature,
                 model_sha256: commitment.modelHash,
                 package_sha256: commitment.packageHash,
@@ -577,11 +545,12 @@ async function handleModelUpload(request, response) {
         let length = 0;
         for await (const chunk of request) {
             length += chunk.length;
-            if (length > maxModelUploadBytes) throw new Error('model upload exceeds size limit');
+            if (length > maxModelReferenceBytes) throw new Error('model reference exceeds size limit');
             chunks.push(chunk);
         }
         const receivedAtMs = Date.now();
         const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const packageCid = requireModelPackageCid(payload.package_cid);
         const previousUpload = modelUploadQueue;
         modelUploadQueue = new Promise((resolve) => {
             releaseUpload = resolve;
@@ -644,19 +613,11 @@ async function handleModelUpload(request, response) {
                 "recorded decrypted model SHA-256",
             )
             : null;
-        const packageBytes = Buffer.from(String(payload.package_base64 || ''), 'base64');
         const packageHash = normalizeHashHex(
             payload.package_sha256,
             32,
             'worker-committed encrypted package SHA-256',
         );
-        if (packageHash !== normalizeHashHex(
-            modelBytesHash(packageBytes),
-            32,
-            'received encrypted package SHA-256',
-        )) {
-            return reply(403, { ok: false, error: 'worker commitment package hash mismatch' });
-        }
         const committedModelHash = normalizeHashHex(
             payload.model_sha256,
             32,
@@ -679,7 +640,8 @@ async function handleModelUpload(request, response) {
         const publicKeyDer = Buffer.from(String(await getDevicePublicKey(deviceId)).replace(/^0x/, ''), 'hex');
         const publicKey = crypto.createPublicKey({ key: publicKeyDer, format: 'der', type: 'spki' });
         const signingPayload = modelUploadSigningPayload({
-            packageBytes,
+            packageCid,
+            packageHash,
             round: expectedRound,
             chainId,
             gmStorageAddress: process.env.GM_STORAGE_ADDRESS,
@@ -690,7 +652,7 @@ async function handleModelUpload(request, response) {
             parentKeyBundleCid: parentModel.keyBundleCid,
         });
         if (!crypto.verify('sha256', signingPayload, publicKey, signature)) {
-            return reply(403, { ok: false, error: 'invalid model package signature' });
+            return reply(403, { ok: false, error: 'invalid model reference signature' });
         }
         // Cooperative evaluation fault, explicitly enabled in measured Compose.
         // Authorization/signature and the ordinary deadline above remain unchanged.
@@ -709,10 +671,17 @@ async function handleModelUpload(request, response) {
         } catch {
             return reply(503, { ok: false, error: 'evaluation upload gate decision unavailable' });
         }
+        const packageBytes = await fetchIPFSBytes(packageCid, {
+            maxBytes: maxModelPackageBytes,
+            timeoutMs: modelTransferTimeoutMs,
+        });
+        if (modelBytesHash(packageBytes) !== packageHash) {
+            return reply(403, { ok: false, error: 'worker commitment package hash mismatch' });
+        }
         const acceptedModel = await callPythonService('/model/receive', {
             device_id: deviceId,
             package_base64: packageBytes.toString('base64'),
-            expected_model_sha256: recordedModelHash,
+            expected_model_sha256: recordedModelHash ?? committedModelHash,
             private_key: participantPrivateKeyRuntimePath,
         }, { timeoutMs: modelTransferTimeoutMs });
         const modelHash = normalizeHashHex(
@@ -2159,20 +2128,25 @@ const stateMachine = async () => {
                     state = latestState;
 
                     console.log("Is the device authorized? ", await isAuthorized(process.env.ACCOUNT_ADDRESS));
-                    console.log("Uploading encrypted local model to the aggregator ...");
+                    console.log("Publishing encrypted local model to IPFS and submitting its reference ...");
                     await runtimeEvent("worker.model_transfer.started", { role: "worker", aggregator: String(state["1"]) });
+                    let transferStage = "aggregator_endpoint";
                     try {
                         await runOperation("worker.model_transfer", {
                             role: "worker",
                             aggregator: String(state["1"]),
                         }, async () => {
                             const endpoint = await waitForAggregatorModelEndpoint(trainingAggregator);
-                            await uploadLocalModel(
+                            transferStage = "ipfs_pin";
+                            const pinnedModel = await pinLocalModelPackage();
+                            transferStage = "aggregator_submission";
+                            await submitLocalModelReference(
                                 endpoint,
                                 String(process.env.ACCOUNT_ADDRESS),
                                 currentRound,
                                 trainingAggregator,
                                 currentGlobalModel,
+                                pinnedModel,
                             );
                         });
                         await runtimeEvent("worker.model_transfer.finished", { role: "worker", aggregator: String(state["1"]) });
@@ -2181,19 +2155,22 @@ const stateMachine = async () => {
                         await runtimeEvent("worker.model_transfer.failed", {
                             role: "worker",
                             aggregator: String(state["1"]),
+                            stage: transferStage,
                             error: e?.message || String(e),
                         });
-                        await recordMissedAggregatorProgress(
-                            currentRound,
-                            trainingAggregator,
-                            "model_transfer_failed",
-                            e,
-                        );
+                        if (transferStage !== "ipfs_pin") {
+                            await recordMissedAggregatorProgress(
+                                currentRound,
+                                trainingAggregator,
+                                "model_transfer_failed",
+                                e,
+                            );
+                        }
                         await sleep(modelTransferRetryDelayMs);
                         continue;
                     }
                     console.log("Top contributor:", await getTopContributor());
-                    console.log("Transfer complete. Send local model to aggregator.");
+                    console.log("Local model reference accepted.");
                     console.log("Completed training rounds left: ", (targetRound() - Number(await getCompletedRoundCount())));
                     console.log("Waiting till next round.");
                     try {

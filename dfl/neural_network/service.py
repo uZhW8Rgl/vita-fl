@@ -75,7 +75,7 @@ def _receive_model(payload: dict[str, Any]) -> dict[str, Any]:
             ):
                 raise ValueError("expected_model_sha256 must be a 32-byte hexadecimal digest")
             if model_sha256 != normalized_expected:
-                raise ValueError("decrypted model does not match the already accepted on-chain hash")
+                raise ValueError("decrypted model does not match the expected hash")
 
         destination = received_models_dir() / f"wb_client_{device_id}.bin"
         destination.parent.mkdir(parents=True, exist_ok=True)

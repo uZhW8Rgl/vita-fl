@@ -1,16 +1,17 @@
 import axios from "axios";
 import crypto from "crypto";
 import fs from "fs";
+import { basename } from "path";
 import FormData from "form-data";
 import { getActiveModelBundle, getCommittedRunRosterState, createAggregationStatement, finalizeRoundWithAggregation, getDevicePublicKey, getRound, isGlobalModelPublished, isRoundCompleted, } from "./bc_client.js";
 import { buildEncryptedGlobalModelArtifacts, decryptEncryptedGlobalModelArtifacts, verifyEncryptedGlobalModelBundleSignature, } from "./gm_crypto.js";
 import { normalizeBootstrapPublicKey, } from "./bootstrap_snapshot.js";
 import { isExplicitlyFinalizedSourceRound } from "./finalization_recovery.js";
-export const pinFile = async (filePath) => {
+export const pinFile = async (filePath, bytes, timeoutMs) => {
     try {
         const formData = new FormData();
-        const file = fs.createReadStream(filePath);
-        formData.append("file", file);
+        formData.append("file", bytes ?? fs.createReadStream(filePath), { filename: basename(filePath) });
+        const signal = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
         if (process.env.IPFS_PROVIDER === "kubo") {
             const api = kuboApiBaseUrl();
             if (!api) {
@@ -18,7 +19,8 @@ export const pinFile = async (filePath) => {
             }
             const res = await axios.post(`${api}/api/v0/add?pin=true&cid-version=1&wrap-with-directory=false`, formData, {
                 headers: formData.getHeaders(),
-                timeout: ipfsTimeoutMs(),
+                timeout: timeoutMs ?? ipfsTimeoutMs(),
+                signal,
             });
             return res.data.Hash;
         }
@@ -34,12 +36,14 @@ export const pinFile = async (filePath) => {
             headers: {
                 Authorization: `Bearer ${process.env.PINATA_JWT}`,
             },
+            timeout: timeoutMs,
+            signal,
         });
         return res.data.IpfsHash;
     }
     catch (error) {
-        console.error(`Failed to pin ${filePath} to IPFS`, error);
-        throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Failed to pin ${filePath} to IPFS: ${message}`);
     }
 };
 const ipfsTimeoutMs = () => Number(process.env.IPFS_FETCH_TIMEOUT_MS || 30000);
@@ -113,20 +117,26 @@ const kuboApiCatUrl = (hash) => {
     const api = kuboApiBaseUrl();
     return api ? `${api}/api/v0/cat?arg=${encodeURIComponent(hash)}` : "";
 };
-const fetchIPFSBytes = async (hash) => {
+export const fetchIPFSBytes = async (hash, { maxBytes, timeoutMs } = {}) => {
     const catUrl = process.env.IPFS_PROVIDER === "kubo" ? kuboApiCatUrl(hash) : "";
     const url = catUrl || ipfsGatewayUrl(hash);
+    const options = {
+        responseType: "arraybuffer",
+        timeout: timeoutMs ?? ipfsTimeoutMs(),
+        signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
+        maxContentLength: maxBytes,
+    };
     try {
         const res = catUrl
-            ? await axios.post(url, null, { responseType: "arraybuffer", timeout: ipfsTimeoutMs() })
-            : await axios.get(url, { responseType: "arraybuffer", timeout: ipfsTimeoutMs() });
+            ? await axios.post(url, null, options)
+            : await axios.get(url, options);
         return Buffer.from(res.data);
     }
     catch (error) {
-        if (catUrl) {
+        if (catUrl && !options.signal?.aborted) {
             const gatewayUrl = ipfsGatewayUrl(hash);
             console.warn(`Kubo API cat failed for ${hash}; falling back to gateway ${gatewayUrl}`);
-            const res = await axios.get(gatewayUrl, { responseType: "arraybuffer", timeout: ipfsTimeoutMs() });
+            const res = await axios.get(gatewayUrl, options);
             return Buffer.from(res.data);
         }
         console.error(`Failed to fetch IPFS file ${hash} from ${url}`, error);

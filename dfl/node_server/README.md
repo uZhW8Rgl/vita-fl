@@ -10,7 +10,7 @@ It coordinates:
 - global model and signature retrieval,
 - RSA signature verification for global model artifacts,
 - calls to the local Python neural-network HTTP service,
-- authenticated worker-to-aggregator model transfer,
+- signed worker-to-aggregator submission of IPFS model references,
 - aggregation state transitions and timeout handling.
 
 The actual model training and aggregation implementation lives in `neural_network`. The Node server is the orchestration layer around that Python service.
@@ -30,14 +30,19 @@ deployments. RSA public-key snapshots are checked against that on-chain state.
 
 Each worker process determines whether it is the current aggregator from the smart contracts:
 
-- non-aggregator workers fetch the global model, verify its signature, train locally, and send their encrypted local model to the aggregator;
-- the aggregator starts the authenticated HTTPS model receiver, verifies every
-  worker commitment, opens and closes the snapshotted on-chain aggregation
-  policy, runs policy-identified equal-weight FedAvg over exactly that closed
-  input set, signs the new global model, uploads the encrypted model bundle and
-  companion signature/key-bundle objects to IPFS, signs the aggregation
-  statement, and atomically finalizes the policy-bound publication in
-  `GMStorage`.
+- non-aggregator workers fetch the global model, verify its signature and train
+  locally. They encrypt the local model for the assigned aggregator, pin
+  `lm.bin.enc` to the configured IPFS provider, and submit its CID with the
+  signed metadata and encrypted package hash.
+- the aggregator opens the submission window and starts the authenticated
+  HTTPS receiver. It validates the signed CID and round context, fetches the
+  package from IPFS, checks its hash and decrypts it. It verifies each worker
+  commitment before recording the submission. After closing the submission
+  window, it applies the snapshotted on-chain policy and runs equal-weight
+  FedAvg over the closed input set. It signs the new global model, uploads the
+  encrypted model bundle and its signature and key-bundle objects to IPFS,
+  signs the aggregation statement, and atomically finalizes the policy-bound
+  publication in `GMStorage`.
 
 ## Participant Identity and TEE Action Authority
 
@@ -69,13 +74,17 @@ log, or Web3 wallet. This is application-managed key custody, not a hardware
 non-exportable signing API. Runtime RSA PEM and Sello/AIR seeds are shared only
 through a private tmpfs; workload startup refuses disk storage and active swap.
 
-Each uploaded local model also carries an EIP-712 action-key commitment over
+Each local model submission also carries an EIP-712 action-key commitment over
 the round, selected aggregator, complete parent model bundle, plaintext model
 hash, encrypted package hash, and worker nonce. The aggregator verifies the
 transport signature and decrypted bytes locally, while `GMStorage` verifies the
 action-key commitment before recording the submission or increasing the
 worker's score. This prevents the aggregator from fabricating another worker's
 accepted submission.
+
+The HTTPS request carries up to 16 KiB of metadata. `MODEL_UPLOAD_MAX_BYTES`
+limits the encrypted package the aggregator downloads from IPFS. All Workers
+in a run need the same CID submission protocol version.
 
 The EIP-712 submission digest is computed locally from the Compose-pinned
 chain identifier and `GMStorage` address. The value returned by the RPC
