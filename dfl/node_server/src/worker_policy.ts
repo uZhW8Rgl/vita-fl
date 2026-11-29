@@ -34,6 +34,7 @@ const OUTER_MANIFEST_FIELDS = new Set([
     "secure_time",
     "storage_fs",
     "tproxy_enabled",
+    "port_policy",
 ]);
 
 const SAFE_OUTER_ENVIRONMENT_KEYS = new Set([
@@ -232,12 +233,12 @@ const scanJsonValue = (text: string, start: number): number => {
     return cursor;
 };
 
-const assertUniqueTopLevelFields = (text: string): void => {
+const scanUniqueJsonObjectFields = (text: string, duplicateError: string, literalKeys = false): Map<string, string> => {
     let cursor = skipJsonWhitespace(text, 0);
     if (text[cursor] !== "{") throw new Error("app compose must be a JSON object");
     cursor += 1;
     let first = true;
-    const seen = new Set<string>();
+    const fields = new Map<string, string>();
     while (true) {
         cursor = skipJsonWhitespace(text, cursor);
         if (cursor >= text.length) throw new Error("unterminated app compose object");
@@ -251,12 +252,15 @@ const assertUniqueTopLevelFields = (text: string): void => {
         }
         first = false;
         const [key, afterKey] = scanJsonString(text, cursor);
-        if (seen.has(key)) throw new Error("outer app compose field duplicated");
-        seen.add(key);
+        if (literalKeys && text.slice(cursor, afterKey) !== JSON.stringify(key)) {
+            throw new Error("unsupported port policy");
+        }
+        if (fields.has(key)) throw new Error(duplicateError);
         cursor = skipJsonWhitespace(text, afterKey);
         if (text[cursor] !== ":") throw new Error("invalid app compose field");
-        cursor = skipJsonWhitespace(text, cursor + 1);
-        cursor = scanJsonValue(text, cursor);
+        const valueStart = skipJsonWhitespace(text, cursor + 1);
+        cursor = scanJsonValue(text, valueStart);
+        fields.set(key, text.slice(valueStart, cursor).trimEnd());
         cursor = skipJsonWhitespace(text, cursor);
         if (text[cursor] !== "," && text[cursor] !== "}") {
             throw new Error("invalid outer app compose value");
@@ -264,6 +268,37 @@ const assertUniqueTopLevelFields = (text: string): void => {
     }
     if (skipJsonWhitespace(text, cursor) !== text.length) {
         throw new Error("trailing app compose data");
+    }
+    return fields;
+};
+
+const assertApprovedPortPolicy = (text: string): void => {
+    const policy = scanUniqueJsonObjectFields(text, "port policy field duplicated", true);
+    const ports = policy.get("ports");
+    if (policy.size !== 2 || policy.get("restrict_mode") !== "true" || !ports?.startsWith("[")) {
+        throw new Error("unsupported port policy");
+    }
+
+    // Match Solidity's exact decimal JSON tokens before JSON.parse can normalize them.
+    const remaining = new Set(["8001", "8090", "8443"]);
+    let cursor = skipJsonWhitespace(ports, 1);
+    while (true) {
+        if (ports[cursor] !== "{") throw new Error("unsupported port policy");
+        const end = scanJsonValue(ports, cursor);
+        const entry = scanUniqueJsonObjectFields(ports.slice(cursor, end), "port policy entry field duplicated", true);
+        const port = entry.get("port");
+        if (entry.size !== 2 || entry.get("pp") !== "false" || port === undefined || !remaining.delete(port)) {
+            throw new Error("unsupported port policy");
+        }
+        cursor = skipJsonWhitespace(ports, end);
+        if (ports[cursor] === "]") break;
+        if (ports[cursor] !== "," || remaining.size === 0) {
+            throw new Error("unsupported port policy");
+        }
+        cursor = skipJsonWhitespace(ports, cursor + 1);
+    }
+    if (remaining.has("8001") || remaining.has("8090") || skipJsonWhitespace(ports, cursor + 1) !== ports.length) {
+        throw new Error("unsupported port policy");
     }
 };
 
@@ -301,7 +336,7 @@ const parseOuterManifest = (canonicalAppCompose: Buffer): OuterManifest => {
     } catch {
         throw new Error("app compose is not valid UTF-8");
     }
-    assertUniqueTopLevelFields(text);
+    const fields = scanUniqueJsonObjectFields(text, "outer app compose field duplicated");
 
     const parsed = JSON.parse(text) as unknown;
     if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
@@ -403,6 +438,8 @@ const parseOuterManifest = (canonicalAppCompose: Buffer): OuterManifest => {
     ) {
         throw new Error("unsupported storage_fs");
     }
+    const portPolicy = fields.get("port_policy");
+    if (portPolicy !== undefined) assertApprovedPortPolicy(portPolicy);
     return manifest as OuterManifest;
 };
 

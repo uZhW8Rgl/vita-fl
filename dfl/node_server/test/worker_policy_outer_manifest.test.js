@@ -55,6 +55,63 @@ test("worker name and safe platform metadata do not change policy", () => {
     assert.equal(platform, base);
 });
 
+const approvedPorts = [8001, 8090, 8443].map((port) => ({ port, pp: false }));
+const approvedPortPolicy = { ports: approvedPorts, restrict_mode: true };
+
+test("the two observed restrictive Phala port policies allow either field order", () => {
+    for (const policy of [
+        approvedPortPolicy,
+        { restrict_mode: true, ports: [8443, 8001, 8090].map((port) => ({ pp: false, port })) },
+        { restrict_mode: true, ports: [8090, 8001].map((port) => ({ pp: false, port })) },
+    ]) {
+        assert.equal(
+            deriveWorkerPolicyIdentity(manifest({ port_policy: policy })).workerPolicyHash,
+            POLICY_V2_GOLDEN,
+        );
+    }
+});
+
+test("other gateway policies are rejected", () => {
+    for (const policy of [
+        null,
+        { ports: approvedPorts },
+        { ...approvedPortPolicy, restrict_mode: false },
+        { ...approvedPortPolicy, fallback: true },
+        { ...approvedPortPolicy, ports: approvedPorts.slice(1) },
+        { ...approvedPortPolicy, ports: [approvedPorts[0], approvedPorts[2]] },
+        { ...approvedPortPolicy, ports: [...approvedPorts, approvedPorts[0]] },
+        { ...approvedPortPolicy, ports: [approvedPorts[0], approvedPorts[0], approvedPorts[2]] },
+        { ...approvedPortPolicy, ports: [...approvedPorts.slice(0, 2), { port: 22, pp: false }] },
+        { ...approvedPortPolicy, ports: [...approvedPorts.slice(0, 2), { port: 8443, pp: true }] },
+        { ...approvedPortPolicy, ports: [...approvedPorts.slice(0, 2), { port: 8443 }] },
+        { ...approvedPortPolicy, ports: [...approvedPorts.slice(0, 2), { ...approvedPorts[2], host: "any" }] },
+    ]) {
+        assert.throws(() => deriveWorkerPolicyIdentity(manifest({ port_policy: policy })));
+    }
+});
+
+test("duplicate fields and alternative port number spellings are rejected", () => {
+    const withRawPolicy = (policy) => `${manifest().slice(0, -1)},"port_policy":${policy}}`;
+    const policy = JSON.stringify(approvedPortPolicy);
+    assert.throws(
+        () => deriveWorkerPolicyIdentity(withRawPolicy(policy.replace(
+            '"restrict_mode":true',
+            '"restrict_mode":false,"restrict_mode":true',
+        ))),
+        /port policy field duplicated/,
+    );
+    assert.throws(
+        () => deriveWorkerPolicyIdentity(withRawPolicy(policy.replace('"pp":false', '"pp":true,"pp":false'))),
+        /port policy entry field duplicated/,
+    );
+    for (const invalidPort of ["8001.0", "8.001e3", '"8001"']) {
+        assert.throws(
+            () => deriveWorkerPolicyIdentity(withRawPolicy(policy.replace("8001", invalidPort))),
+            /unsupported port policy/,
+        );
+    }
+});
+
 for (const version of ["v0.0.20", "v0.0.21"]) {
     test(`reviewed Phala pre-launch ${version} is accepted and normalized`, () => {
         const fixture = new URL(

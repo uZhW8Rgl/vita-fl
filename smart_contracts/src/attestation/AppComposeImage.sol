@@ -22,6 +22,7 @@ library AppComposeImage {
     bytes private constant SECURE_TIME_FIELD = "secure_time";
     bytes private constant STORAGE_FS_FIELD = "storage_fs";
     bytes private constant TPROXY_ENABLED_FIELD = "tproxy_enabled";
+    bytes private constant PORT_POLICY_FIELD = "port_policy";
     bytes private constant DOCKER_COMPOSE_RUNNER = "docker-compose";
     bytes private constant FEATURE_KMS = "kms";
     bytes private constant FEATURE_TPROXY_NET = "tproxy-net";
@@ -45,6 +46,7 @@ library AppComposeImage {
     uint8 private constant OUTER_SECURE_TIME = 15;
     uint8 private constant OUTER_STORAGE_FS = 16;
     uint8 private constant OUTER_TPROXY_ENABLED = 17;
+    uint8 private constant OUTER_PORT_POLICY = 18;
 
     // SHA-256 digests of the decoded Phala Cloud platform pre-launch scripts
     // explicitly reviewed for v0.0.19, v0.0.20 and v0.0.21. The last adds
@@ -314,6 +316,7 @@ library AppComposeImage {
             );
             return next;
         }
+        if (field == OUTER_PORT_POLICY) return _consumePortPolicy(input, cursor);
         revert("unsupported outer app compose field");
     }
 
@@ -335,7 +338,90 @@ library AppComposeImage {
         if (_bytesEqual(key, SECURE_TIME_FIELD)) return OUTER_SECURE_TIME;
         if (_bytesEqual(key, STORAGE_FS_FIELD)) return OUTER_STORAGE_FS;
         if (_bytesEqual(key, TPROXY_ENABLED_FIELD)) return OUTER_TPROXY_ENABLED;
+        if (_bytesEqual(key, PORT_POLICY_FIELD)) return OUTER_PORT_POLICY;
         return 0;
+    }
+
+    // An explicit Phala gateway policy must use the reviewed restricted Worker ports.
+    // The full manifest, including this policy when present, remains bound by attestation.
+    function _consumePortPolicy(bytes memory input, uint256 cursor) private pure returns (uint256) {
+        cursor = _consumePortPolicyToken(input, cursor, "{");
+        bool portsFirst = _literalAt(input, cursor, '"ports"');
+        if (portsFirst) {
+            cursor = _consumePortPolicyPorts(input, cursor);
+            cursor = _consumePortPolicyToken(input, cursor, ",");
+        }
+        cursor = _consumePortPolicyToken(input, cursor, '"restrict_mode"');
+        cursor = _consumePortPolicyToken(input, cursor, ":");
+        cursor = _consumePortPolicyToken(input, cursor, "true");
+        if (!portsFirst) {
+            cursor = _consumePortPolicyToken(input, cursor, ",");
+            cursor = _consumePortPolicyPorts(input, cursor);
+        }
+        return _consumePortPolicyToken(input, cursor, "}");
+    }
+
+    function _consumePortPolicyPorts(bytes memory input, uint256 cursor) private pure returns (uint256) {
+        cursor = _consumePortPolicyToken(input, cursor, '"ports"');
+        cursor = _consumePortPolicyToken(input, cursor, ":");
+        cursor = _consumePortPolicyToken(input, cursor, "[");
+        uint8 seen;
+        for (uint256 i = 0; i < 3; i++) {
+            if (i != 0) cursor = _consumePortPolicyToken(input, cursor, ",");
+            uint8 portBit;
+            (cursor, portBit) = _consumePortPolicyEntry(input, cursor);
+            require((seen & portBit) == 0, "invalid port_policy");
+            seen |= portBit;
+            if (_literalAt(input, cursor, "]")) break;
+        }
+        // Model exchange (8001) and the guest agent (8090) are required; inference (8443) is optional.
+        require((seen & 3) == 3, "invalid port_policy");
+        return _consumePortPolicyToken(input, cursor, "]");
+    }
+
+    function _consumePortPolicyEntry(bytes memory input, uint256 cursor)
+        private
+        pure
+        returns (uint256 next, uint8 portBit)
+    {
+        cursor = _consumePortPolicyToken(input, cursor, "{");
+        bool portFirst = _literalAt(input, cursor, '"port"');
+        if (portFirst) {
+            (cursor, portBit) = _consumePortPolicyPort(input, cursor);
+            cursor = _consumePortPolicyToken(input, cursor, ",");
+        }
+        cursor = _consumePortPolicyToken(input, cursor, '"pp"');
+        cursor = _consumePortPolicyToken(input, cursor, ":");
+        cursor = _consumePortPolicyToken(input, cursor, "false");
+        if (!portFirst) {
+            cursor = _consumePortPolicyToken(input, cursor, ",");
+            (cursor, portBit) = _consumePortPolicyPort(input, cursor);
+        }
+        return (_consumePortPolicyToken(input, cursor, "}"), portBit);
+    }
+
+    function _consumePortPolicyPort(bytes memory input, uint256 cursor)
+        private
+        pure
+        returns (uint256 next, uint8 portBit)
+    {
+        cursor = _consumePortPolicyToken(input, cursor, '"port"');
+        cursor = _consumePortPolicyToken(input, cursor, ":");
+        if (_literalAt(input, cursor, "8001")) portBit = 1;
+        else if (_literalAt(input, cursor, "8090")) portBit = 2;
+        else if (_literalAt(input, cursor, "8443")) portBit = 4;
+        else revert("invalid port_policy");
+        return (_skipJsonWhitespace(input, cursor + 4), portBit);
+    }
+
+    function _consumePortPolicyToken(bytes memory input, uint256 cursor, bytes memory token)
+        private
+        pure
+        returns (uint256)
+    {
+        cursor = _skipJsonWhitespace(input, cursor);
+        require(_literalAt(input, cursor, token), "invalid port_policy");
+        return _skipJsonWhitespace(input, cursor + token.length);
     }
 
     function _consumeAllowedEnvironmentArray(bytes memory input, uint256 cursor)

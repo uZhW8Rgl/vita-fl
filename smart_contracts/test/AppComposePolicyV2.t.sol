@@ -14,6 +14,8 @@ contract AppComposePolicyV2Test is Test {
         0x4c7c8c396efc41715d27794b831c40f9e02d34bffbfd3cc2586afc6ac448d553;
     bytes32 private constant POLICY_V2_GOLDEN =
         0x40ac342d778573bc32ac684bacb0828285d30b120533f257d0509fd6ef8b5961;
+    string private constant RESTRICTED_PORTS =
+        '[{"port":8001,"pp":false},{"port":8090,"pp":false},{"port":8443,"pp":false}]';
 
     function setUp() public {
         policy = new AppComposePolicy();
@@ -53,6 +55,43 @@ contract AppComposePolicyV2Test is Test {
             bytes(vm.readFile("data/platform-prelaunch/v0.0.20.json"))
         );
         assertEq(policyHash, POLICY_V2_GOLDEN);
+    }
+
+    function testRestrictedPortPolicyPreservesWorkerIdentity() public view {
+        bytes memory observed = _withPortPolicy(string.concat('{"ports":', RESTRICTED_PORTS, ',"restrict_mode":true}'));
+        (bytes32 digest, bytes32 policyHash) = policy.identity(observed);
+        assertEq(digest, IMAGE_DIGEST);
+        assertEq(policyHash, POLICY_V2_GOLDEN);
+
+        bytes memory reordered = _withPortPolicy(
+            '{ "restrict_mode" : true, "ports" : [ {"pp":false,"port":8443},'
+            '{"port":8001,"pp":false},{"pp":false,"port":8090} ] }'
+        );
+        assertEq(policy.workerPolicyHash(reordered), POLICY_V2_GOLDEN);
+
+        bytes memory trainingPorts = _withPortPolicy(
+            '{"restrict_mode":true,"ports":[{"port":8001,"pp":false},{"port":8090,"pp":false}]}'
+        );
+        assertEq(policy.workerPolicyHash(trainingPorts), POLICY_V2_GOLDEN);
+    }
+
+    function testRejectsUnreviewedGatewayPortPolicies() public {
+        string[10] memory invalid = [
+            string.concat('{"ports":', RESTRICTED_PORTS, ',"restrict_mode":false}'),
+            string.concat('{"ports":', RESTRICTED_PORTS, '}'),
+            string.concat('{"ports":', RESTRICTED_PORTS, ',"restrict_mode":true,"extra":true}'),
+            string.concat('{"ports":', RESTRICTED_PORTS, ',"restrict_mode":true,"restrict_mode":true}'),
+            '{"restrict_mode":true,"ports":[{"port":8001,"pp":false},{"port":8443,"pp":false}]}',
+            '{"restrict_mode":true,"ports":[{"port":8001,"pp":false},{"port":8001,"pp":false},{"port":8443,"pp":false}]}',
+            '{"restrict_mode":true,"ports":[{"port":8001,"pp":false},{"port":8090,"pp":false},{"port":22,"pp":false}]}',
+            '{"restrict_mode":true,"ports":[{"port":8001,"pp":true},{"port":8090,"pp":false},{"port":8443,"pp":false}]}',
+            '{"restrict_mode":true,"ports":[{"port":8001.0,"pp":false},{"port":8090,"pp":false},{"port":8443,"pp":false}]}',
+            '{"restrict_mode":true,"ports":[{"port":8001,"port":8001},{"port":8090,"pp":false},{"port":8443,"pp":false}]}'
+        ];
+        for (uint256 i = 0; i < invalid.length; i++) {
+            vm.expectRevert(bytes("invalid port_policy"));
+            policy.identity(_withPortPolicy(invalid[i]));
+        }
     }
 
     function testReviewedPlatformPreLaunchV21() public view {
@@ -178,6 +217,18 @@ contract AppComposePolicyV2Test is Test {
                 '","manifest_version":2,"name":"',
                 name,
                 '","runner":"docker-compose"}'
+            )
+        );
+    }
+
+    function _withPortPolicy(string memory portPolicy) private pure returns (bytes memory) {
+        return bytes(
+            string.concat(
+                '{"docker_compose_file":"',
+                _escapedCompose(),
+                '","manifest_version":2,"port_policy":',
+                portPolicy,
+                ',"runner":"docker-compose"}'
             )
         );
     }
