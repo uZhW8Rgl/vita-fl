@@ -993,7 +993,13 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 server,
                 "restart_phala_container",
-                new=AsyncMock(side_effect=[{"service": "anvil"}, {"service": "prometheus"}, {"service": "key-service"}]),
+                new=AsyncMock(
+                    side_effect=[
+                        {"service": "anvil"},
+                        {"service": "prometheus"},
+                        {"service": "key-service"},
+                    ],
+                ),
             ) as restart_container,
             patch.object(
                 server,
@@ -1014,7 +1020,11 @@ class PhalaRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation_order, ["stop", "start"])
         self.assertEqual(
             [call.args for call in restart_container.await_args_list],
-            [("anvil",), ("prometheus", "http://prometheus:9090/-/ready"), ("key-service", "http://key-service:8000/v2/config")],
+            [
+                ("anvil",),
+                ("prometheus", "http://prometheus:9090/-/ready"),
+                ("key-service", "http://key-service:8000/v2/config"),
+            ],
         )
         wait_for_exit.assert_awaited_once_with(
             "contract-container-id",
